@@ -10,7 +10,7 @@ import {
 const CLOCK = 96_000_000;
 const SETTINGS_KEY = 'ggpt-web-settings-v1';
 const DEFAULT_SETTINGS = {
-  romId: null, slotId: null, sound: true, volume: 0.65, speed: 1, zoom: 1,
+  romId: null, slotId: null, touch: true, sound: true, volume: 0.65, speed: 1, zoom: 1,
 };
 const SPEEDS = [0.5, 1, 2, 4];
 
@@ -219,6 +219,7 @@ function loadSettings() {
       if (parsed && typeof parsed === 'object') {
         if (typeof parsed.romId === 'string' || parsed.romId === null) state.settings.romId = parsed.romId;
         if (typeof parsed.slotId === 'string' || parsed.slotId === null) state.settings.slotId = parsed.slotId;
+        if (typeof parsed.touch === 'boolean') state.settings.touch = parsed.touch;
         if (typeof parsed.sound === 'boolean') state.settings.sound = parsed.sound;
         if (Number.isFinite(Number(parsed.volume))) state.settings.volume = clamp(Number(parsed.volume), 0, 1);
         if (SPEEDS.includes(Number(parsed.speed))) state.settings.speed = Number(parsed.speed);
@@ -338,6 +339,7 @@ function renderTopbar() {
 
 function renderCurrentCard() {
   const slot = activeSlot();
+  dom.currentSlotName.toggleAttribute('data-user-name', !!slot && !!state.romMeta);
   if (!state.romMeta) {
     dom.currentSlotName.textContent = '尚未开始';
     dom.currentSlotMeta.textContent = '导入 ROM 后即可开始';
@@ -2114,7 +2116,7 @@ function resetImportUi(firstRun) {
   if (close) close.hidden = firstRun;
   if (dom.keyRow) dom.keyRow.hidden = false;
   dom.romKey.value = '';
-  dom.importFirstRun = firstRun;
+  state.importFirstRun = firstRun;
 }
 
 function openImportDialog(firstRun = false) {
@@ -2565,10 +2567,58 @@ function startPinch() {
 
 function bindScreenGestures() {
   const viewport = dom.screenViewport;
+  const toggle = document.getElementById('touchToggle');
+  const foot = document.querySelector('.device-foot');
+  function syncTouch() {
+    toggle.checked = state.settings.touch;
+    foot.textContent = toggle.checked ? '点上/下移动 · 点中间确认 · 右滑返回' : 'A 选择 · B 确认 · C 取消 · 双指缩放屏幕';
+  }
+  syncTouch();
+  toggle.onchange = () => {
+    state.settings.touch = toggle.checked;
+    syncTouch();
+    saveSettings();
+  };
+  let contact = null;
+  function finishTouch(event) {
+    const start = contact;
+    contact = null;
+    if (!start || event.type !== 'pointerup' || event.pointerId !== start.id ||
+        !state.ready || state.userPaused || state.stopped || modalityOpen()) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    const rect = viewport.getBoundingClientRect();
+    const tap = Math.max(start.travel, Math.hypot(dx,dy)) < 12;
+    let action;
+    if (tap) {
+      const canvas = dom.screen.getBoundingClientRect();
+      const row = (event.clientY - canvas.top) / canvas.height;
+      if (row < 0 || row > 1) return;
+      action = !dom.wakeHint.hidden ? 'a' : row < 1/3 ? -1 : row > 2/3 ? 1 : 'b';
+    } else {
+      if (state.zoom.scale > 1 || Math.max(Math.abs(dx),Math.abs(dy)) < Math.max(26,rect.width * .13)) return;
+      if (Math.abs(dx) > 1.4 * Math.abs(dy)) action = dx > 0 ? 'c' : 'a';
+      else if (Math.abs(dy) > 1.4 * Math.abs(dx)) action = dy > 0 ? 1 : -1;
+      else return;
+    }
+    if (typeof action === 'number') {
+      hideHintOnInput();
+      sendDial(action);
+    } else {
+      if ((action === 'a' && pressed.c.size) || (action === 'c' && pressed.a.size)) return;
+      const token = Symbol('screen');
+      pressBit(action,token);
+      releaseBit(action,token);
+    }
+    const selector = typeof action === 'number' ? '[data-wheel="' + (action < 0 ? 'left' : 'right') + '"]' : '[data-button="' + action + '"]';
+    document.querySelector(selector)?.animate?.([{filter:'brightness(1.6)'},{filter:'none'}],180);
+  }
   viewport.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
     try { viewport.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+    contact = state.settings.touch && state.ready && !state.pinch.pointers.size
+      ? { id:event.pointerId, x:event.clientX, y:event.clientY, travel:0 } : null;
     state.pinch.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     audio.ensure();
     if (state.pinch.pointers.size === 2) {
@@ -2587,6 +2637,7 @@ function bindScreenGestures() {
     if (!state.pinch.pointers.has(event.pointerId)) return;
     event.preventDefault();
     const pointer = state.pinch.pointers.get(event.pointerId);
+    if (contact) contact.travel = Math.max(contact.travel,Math.hypot(event.clientX-contact.x,event.clientY-contact.y));
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     const gesture = state.pinch.gesture;
@@ -2612,6 +2663,7 @@ function bindScreenGestures() {
   });
   const end = (event) => {
     if (!state.pinch.pointers.has(event.pointerId)) return;
+    finishTouch(event);
     state.pinch.pointers.delete(event.pointerId);
     if (state.pinch.pointers.size === 0) {
       state.pinch.gesture = null;
@@ -2636,6 +2688,7 @@ function bindScreenGestures() {
   viewport.addEventListener('pointercancel', end);
   viewport.addEventListener('lostpointercapture', end);
   viewport.addEventListener('dblclick', (event) => {
+    if (state.settings.touch) return;
     event.preventDefault();
     if (state.zoom.scale > 1) resetZoom();
     else setZoom(2, 0, 0);
