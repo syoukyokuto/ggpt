@@ -958,3 +958,10 @@ dialog.small-modal { width: min(92vw, 430px); }
   .topbar .brand-mark { width: 30px; height: 30px; }
 }
 @media(max-width: 355px) { .topbar .brand-mark { display:none; } }
+
+#landscape { display:block; width:min(100%,46dvh); height:auto; margin:auto; border-radius:16px; cursor:pointer; touch-action:manipulation; }
+#quest { text-align:center; color:var(--accent); font-weight:700; margin:12px 0; font-size:14px }
+#places { display:grid; grid-template-columns:repeat(3,1fr); gap:6px }
+#places button { padding:8px 2px; font-size:13px; min-height:42px }
+#places button[aria-pressed=true] { background:var(--accent); color:#102533 }
+[data-atlas] { width:100%; margin:8px 0; flex-shrink:0 }

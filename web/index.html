@@ -186,6 +186,7 @@
         <small id="romKeyHelp">8 位十六进制。仅用于本机解密启动代码，不会上传；导入 .h717rom 包时不需要填写。</small>
       </div>
       <div id="importError" class="form-error" role="alert" hidden></div>
+      <button type="button" class="secondary" data-atlas>探索五张新地图 · 免 ROM 试玩</button>
       <div class="privacy-note">
         <strong>隐私说明</strong>
         <span>文件只在浏览器内处理。ROM、存档和设备密钥都留在本机 IndexedDB / 本地存储中。最终部署的网站不包含任何 ROM。</span>
@@ -240,6 +241,7 @@
       <button class="modal-close" type="button" data-close="settingsDialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body settings-body">
+      <button type="button" class="secondary" data-atlas>生态地图 · 实验版</button>
       <section class="settings-section">
         <label class="switch-row" for="touchToggle">
           <span><strong>屏幕触控</strong>
@@ -550,6 +552,16 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
+  <dialog class="modal small-modal" id="atlas" aria-labelledby="place">
+    <div class="modal-head"><div><div class="modal-kicker">生态地图 · 实验版</div><h2 id="place"></h2></div><button class="modal-close" aria-label="关闭">×</button></div>
+    <div class="modal-body">
+      <canvas width="128" height="128" id="landscape"></canvas>
+      <p id="quest" role="status"></p>
+      <div id="places"></div>
+      <p class="setting-help">点亮三颗星，看看环境有什么变化。探索进度保存在此浏览器，与游戏存档独立。</p>
+    </div>
+  </dialog>
+  <script type="module" src="./atlas.js"></script>
   <script type="module" src="./language.js"></script>
   <script type="module" src="./app.js"></script>
   <script type="module" src="./six-field.js"></script>
