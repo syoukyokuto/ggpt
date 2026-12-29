@@ -1,11 +1,12 @@
 // Offline app-shell cache.  User ROMs and saves live in IndexedDB and are never
 // fetched by this service worker or sent anywhere.
-const VERSION = 'ggpt-web-v18';
+const VERSION = 'ggpt-web-v19';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './app.js',
+  './menu-touch.js',
   './language.js',
   './six-field.js',
   './worker.js',
