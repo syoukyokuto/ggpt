@@ -241,7 +241,15 @@
       <button class="modal-close" type="button" data-close="settingsDialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body settings-body">
-      <button type="button" class="secondary" data-atlas>生态地图 · 实验版</button>
+      <section class="settings-section" id="habitatPanel" hidden>
+        <h3>原版宠物 · 地图实验</h3>
+        <p class="setting-help" id="habitatInfo"></p>
+        <p id="habitatCare" class="setting-help" hidden></p>
+        <div id="habitatChoices"></div>
+        <p class="setting-help">健康时，快乐达到 10 会出现花雨和流星，饱食达到 3 会引来鱼群和列车，清洁达到 2 会点亮极光。数值取自最近的游戏存档页。</p>
+        <p class="setting-help">热带区限定。保留原版养成和进化规则。通过存档可切回原进度。</p>
+      </section>
+      <button type="button" class="secondary" data-atlas>独立地图试玩 · 向导角色</button>
       <section class="settings-section">
         <label class="switch-row" for="touchToggle">
           <span><strong>屏幕触控</strong>
@@ -553,7 +561,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <dialog class="modal small-modal" id="atlas" aria-labelledby="place">
-    <div class="modal-head"><div><div class="modal-kicker">生态地图 · 实验版</div><h2 id="place"></h2></div><button class="modal-close" aria-label="关闭">×</button></div>
+    <div class="modal-head"><div><div class="modal-kicker">独立地图试玩 · 向导角色</div><h2 id="place"></h2></div><button class="modal-close" aria-label="关闭">×</button></div>
     <div class="modal-body">
       <canvas width="128" height="128" id="landscape"></canvas>
       <p id="quest" role="status"></p>

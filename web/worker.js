@@ -17,7 +17,11 @@ const CLOCK = 96_000_000;
 const wasmReady = init();
 
 let machine = null;
+import { supportsLandscape, markLandscape, separateLayer } from './habitat.js';
 let packageBytes = null;
+let landscapeSupported = false;
+let landscapeEnabled = false;
+let terrainPalette = null;
 let speed = 1;
 let paused = false;
 let slotId = null;
@@ -88,7 +92,10 @@ function readGuestSeconds(bytes) {
 
 function createMachine(saveBytes, savedAt, now, requestedSlot) {
   destroyMachine();
-  machine = new Paradise(packageBytes);
+  const patch = landscapeEnabled ? markLandscape(packageBytes) : null;
+  terrainPalette = patch?.palette || null;
+  lastCareRead=-Infinity;
+  machine = new Paradise(patch?.copy || packageBytes);
   slotId = requestedSlot || null;
   paused = false;
   lastNoteHz = 0;
@@ -152,12 +159,30 @@ function loop() {
   schedule(delay);
 }
 
+let lastCareRead = -Infinity;
+function emitCare(now) {
+  if (!terrainPalette || now-lastCareRead<3000) return;
+  lastCareRead=now;
+  try {
+    const { alive, hunger, happiness, cleanliness, sick }=readSaveContext().analysis.pet;
+    post({type:'habitat-care', slotId, pet:alive ? {hunger,happiness,cleanliness,sick} : null});
+  } catch {
+    // A firmware save can be in flight. Never interrupt the game for telemetry.
+    post({type:'habitat-care', slotId, pet:null});
+  }
+}
+
 function emitOutputs(now) {
   if (!machine) return;
+  if (!paused) emitCare(now);
   if (!paused && now - lastFrameAt >= 14) {
     lastFrameAt = now;
     const rgba = machine.frame_rgba();
-    if (rgba.length) post({ type: 'frame', buffer: rgba.buffer }, [rgba.buffer]);
+    if (rgba.length) {
+      const terrain = terrainPalette && separateLayer(rgba, terrainPalette);
+      post({ type: 'frame', buffer: rgba.buffer, terrain },
+        terrain ? [rgba.buffer, terrain.buffer] : [rgba.buffer]);
+    }
   }
   if (!paused && now - lastNoteAt >= 8) {
     lastNoteAt = now;
@@ -191,7 +216,7 @@ function loadSave(saveBytes, savedAt, now, requestedSlot, sendInit) {
   timer = null;
   immediatePending = false;
   createMachine(saveBytes, savedAt, now, requestedSlot);
-  post({ type: 'ready', slotId, initial: !!sendInit });
+  post({ type: 'ready', slotId, landscapeSupported, landscapeEnabled: !!terrainPalette, initial: !!sendInit });
   post({ type: 'note', hz: 0 });
   schedule(0);
 }
@@ -548,6 +573,8 @@ self.onmessage = async (event) => {
         await wasmReady;
         if (!msg.package) throw new Error('缺少 ROM 数据');
         packageBytes = new Uint8Array(msg.package);
+        landscapeSupported = supportsLandscape(packageBytes);
+        landscapeEnabled = landscapeSupported && msg.landscape === true;
         catalogCache = null;
         characterCache = null;
         speed = Number(msg.speed) || 1;
@@ -557,6 +584,7 @@ self.onmessage = async (event) => {
         break;
       }
       case 'load': {
+        landscapeEnabled = landscapeSupported && msg.landscape === true;
         if (!packageBytes) throw new Error('尚无可用的 ROM');
         if (!msg.save && msg.save !== null) throw new Error('新存档缺少 ROM');
         active = true;

@@ -1,3 +1,4 @@
+import { blendTerrain, mapNames } from './atlas.js';
 import { xbrzScale } from './xbrz.js';
 import { menuFrame, menuTap } from './menu-touch.js';
 import {
@@ -310,6 +311,7 @@ async function createSaveRecord(romId, name, data, savedAt = null, extras = {}) 
     createdAt: now,
     updatedAt: now,
     guestSeconds: extras.guestSeconds ?? null,
+    landscape: extras.landscape === true,
   };
   await putSave(record);
   state.saves.push(record);
@@ -458,6 +460,7 @@ function renderDiagnostics() {
 }
 
 function renderSettings() {
+  renderHabitats();
   if (!dom.settingsDialog) return;
   dom.soundToggle.checked = !!state.settings.sound;
   dom.volumeRange.value = String(Math.round(state.settings.volume * 100));
@@ -631,12 +634,28 @@ function requestWorkerModifier(message, timeout = 60000) {
 function handleWorkerMessage(event) {
   const message = event.data || {};
   switch (message.type) {
+    case 'habitat-care':
+      if (landscapeEnabled && message.slotId===state.activeSlotId) {
+        habitatPet=message.pet;
+        updateHabitatStatus();
+      }
+      break;
     case 'ready': {
+      habitatPet=null;
+      landscapeSupported = !!message.landscapeSupported;
+      landscapeEnabled = !!message.landscapeEnabled;
+      selectedMap = -1;
+      if (landscapeEnabled) {
+        try {
+          const stored = Number(localStorage.getItem(mapKey(message.slotId)) ?? 0);
+          if (Number.isInteger(stored) && stored>=-1 && stored<5) selectedMap = stored;
+        } catch {}
+      }
       if (state.readyWaiter) state.readyWaiter.resolve(message);
       break;
     }
     case 'frame': {
-      drawFrame(message.buffer);
+      drawFrame(message.buffer, message.terrain);
       break;
     }
     case 'note': {
@@ -734,6 +753,7 @@ async function startWorker(romRecord, saveRecord) {
       savedAt: saveMeta.savedAt,
       now: Date.now(),
       slotId: saveMeta.slotId,
+      landscape: saveRecord?.landscape === true,
       speed: state.settings.speed,
     }, saveBuffer ? [packageBuffer, saveBuffer] : [packageBuffer]);
     await ready;
@@ -795,6 +815,7 @@ async function loadIntoWorker(saveRecord) {
       savedAt: saveRecord ? (saveRecord.savedAt || 0) : 0,
       now: Date.now(),
       slotId: saveRecord ? saveRecord.id : null,
+      landscape: saveRecord?.landscape === true,
     }, saveBuffer ? [saveBuffer] : []);
     await ready;
     state.userPaused = wasPaused;
@@ -845,6 +866,67 @@ function setAppState(value) {
 
 const qualityButtons = document.querySelectorAll('[data-quality]');
 let rawFrame = null;
+let habitatPet=null;
+function updateHabitatStatus() {
+  const out=document.querySelector('#habitatCare');
+  const pet=habitatPet;
+  out.hidden=!landscapeEnabled || !pet;
+  if(out.hidden) return;
+  const ja=document.documentElement.lang==='ja';
+  out.textContent=ja
+    ? '満腹 '+pet.hunger+'/6 · 幸福 '+pet.happiness+'/20 · 清潔 '+pet.cleanliness+'/3'
+    : '饱食 '+pet.hunger+'/6 · 快乐 '+pet.happiness+'/20 · 清洁 '+pet.cleanliness+'/3';
+}
+let landscapeSupported=false, landscapeEnabled=false, terrain=null, selectedMap=-1;
+const mapKey = id => 'ggpt-habitat-v1-'+id;
+async function openLandscapeCopy(button) {
+  if (!state.ready || !landscapeSupported || landscapeEnabled || button.disabled) return;
+  const original=activeSlot();
+  if (!original) return;
+  button.disabled=true;
+  try {
+    const snapshot=await requestWorkerSave();
+    if (snapshot.slotId!==original.id || activeSlot()!==original || !state.ready) return;
+    const copy=await createSaveRecord(original.romId,uniqueSaveName('MAP · '+original.name),
+      snapshot.buffer,snapshot.savedAt,{landscape:true,guestSeconds:snapshot.guestSeconds});
+    if (activeSlot()!==original) return;
+    dom.settingsDialog.close();
+    await switchSlot(copy);
+    if (!state.ready && state.activeSlotId===copy.id) await switchSlot(original);
+  } catch(error) {
+    showToast(error.message,4000);
+  } finally {
+    button.disabled=false;
+  }
+}
+
+function renderHabitats() {
+  const panel=document.querySelector('#habitatPanel');
+  panel.hidden=!landscapeSupported;
+  updateHabitatStatus();
+  if(panel.hidden) return;
+  const info=document.querySelector('#habitatInfo');
+  const choices=document.querySelector('#habitatChoices');
+  choices.replaceChildren();
+  if (!landscapeEnabled) {
+    info.textContent='复制当前进度并重新启动。只在副本中启用临时 ROM 背景补丁。';
+    const button=makeButton('创建地图实验副本','secondary',()=>void openLandscapeCopy(button));
+    choices.append(button);
+    return;
+  }
+  info.textContent='已进入副本。转动旋钮进入热带区，选择下方地图即可切换。';
+  ['原版',...mapNames()].forEach((name,position)=>{
+    const id=position-1;
+    const button=makeButton(name,'secondary',()=>{
+      selectedMap=id;
+      try { localStorage.setItem(mapKey(state.activeSlotId),String(id)); } catch {}
+      if (rawFrame) paintFrame(rawFrame);
+      dom.settingsDialog.close();
+    });
+    button.setAttribute('aria-pressed',String(id===selectedMap));
+    choices.append(button);
+  });
+}
 let outputImage, outputPixels;
 
 function applyQuality() {
@@ -864,6 +946,7 @@ function applyQuality() {
 }
 
 function paintFrame(data) {
+  if (terrain && selectedMap>=0) data=blendTerrain(data,terrain,selectedMap,habitatPet);
   if (state.settings.quality === 1) outputImage.data.set(data);
   else xbrzScale(state.settings.quality, new Uint32Array(data.buffer), outputPixels,
     128, 128, 'argbUnbuffered');
@@ -871,6 +954,7 @@ function paintFrame(data) {
 }
 
 function clearCanvas() {
+  terrain=null;
   rawFrame = null;
   if (!ctx) return;
   ctx.fillStyle = '#02030a';
@@ -885,12 +969,13 @@ function sameFrame(a, b) {
   return true;
 }
 
-function drawFrame(buffer) {
+function drawFrame(buffer, nextTerrain) {
   if (!ctx || !buffer) return;
   try {
     const data = new Uint8ClampedArray(buffer);
     // Recognize menus on the native LCD even when display scaling is enabled.
-    if (!sameFrame(rawFrame, data)) {
+    if (terrain || nextTerrain || !sameFrame(rawFrame, data)) {
+      terrain = nextTerrain;
       rawFrame = data;
       paintFrame(data);
     }

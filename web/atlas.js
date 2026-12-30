@@ -38,7 +38,8 @@ function star(a,b,c){
   box(a-2,b,5,1,c);
   box(a,b-2,1,5,c);
 }
-function scenery() {
+function scenery(areaIndex=area, progress=mask, time=tick) {
+  const area=areaIndex, mask=progress, tick=time;
   const [,,,,,,sky,horizon,ground,light] = maps[area];
   const full=mask===7;
   const g=pen.createLinearGradient(0,0,0,91);
@@ -254,3 +255,25 @@ for(const button of document.querySelectorAll('[data-atlas]')) button.onclick=()
 };
 dialog.querySelector('.modal-close').onclick=()=>dialog.close();
 dialog.onclose=()=>{ clearInterval(timer); image=pixels=null; };
+
+// The ROM draws pets, objects and controls. Only replace marked terrain pixels.
+// Keep preview controls, its guide and the live firmware layer independent.
+export const mapNames = () => maps.map(row=>row[ja()?1:0]);
+const merged = new Uint32Array(128*128);
+let cachedScene, cachedArea, cachedTick;
+// Cosmetic reactions only. Never feed these thresholds back into firmware.
+export function blendTerrain(native, terrain, index, pet) {
+  const time = Math.floor(performance.now()/125);
+  if (cachedArea!==index || cachedTick!==time) {
+    const awake = pet && !pet.sick;
+    const flourish = awake && [pet.happiness>=10, pet.hunger>=3, pet.happiness>=10,
+      pet.cleanliness>=2, pet.hunger>=3][index];
+    scenery(index,flourish?7:0,time%100000);
+    cachedScene = new Uint32Array(pen.getImageData(0,0,128,128).data.buffer);
+    cachedArea=index;
+    cachedTick=time;
+  }
+  merged.set(new Uint32Array(native.buffer));
+  for (let i=0;i<merged.length;i++) if(terrain[i]) merged[i]=cachedScene[i];
+  return new Uint8ClampedArray(merged.buffer);
+}
