@@ -39,5 +39,7 @@ for (const source of [
 assert.equal(v91Labels['V9.1 修复与增强报告'], 'V9.1 修正・強化レポート');
 assert.equal(v91Labels['恢复点'], '復元ポイント');
 assert.equal(v91Labels['星座成长树 · V9'], '星座成長ツリー · V9');
+assert.match(v91Labels['Land、Water、Sky 使用原版共享地图数据；读取前会校验共享数据组的边界，异常时不会显示不完整背景。'], /共有マップデータ/);
+assert.ok(v91Labels['该区域在当前 ROM 中没有通过背景数据校验；仍可切换用于成长路线。']);
 assert.equal(v91DynamicLabel('现在不是已知标签', helpers), null);
 console.log('V9.1 Japanese label/dynamic-rule tests OK');

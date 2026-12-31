@@ -3034,7 +3034,7 @@ async function renderModifierRegionThumbnails(info) {
         const headline = document.createElement('strong');
         headline.textContent = '无可用背景';
         const detail = document.createElement('span');
-        detail.textContent = '该区域在此 ROM 中只有占位图；仍可切换用于成长路线。';
+        detail.textContent = '该区域在当前 ROM 中没有通过背景数据校验；仍可切换用于成长路线。';
         missing.append(headline, detail);
         select.append(missing);
       }
@@ -3106,7 +3106,7 @@ async function renderModifierRegionThumbnails(info) {
     dom.modRegionHelp.textContent =
       '场景图读取自本机 ROM 的 512×512 背景图集；卡片上的 128×128 是地形层预览，不含宠物、天气、场景互动与 HUD，不是实机截图。'
       + 'Tropical、Glacier、Forest 使用原版图集；Sakura 至 Future City 是 V9 ROM 内的重制图集，不是独立官方美术。'
-      + 'Land、Water、Sky 在此 V9 ROM 中只有单色占位背景，实机会显示异常，因此标记为“无可用背景”，不能用其他区域冒充。'
+      + 'Land、Water、Sky 使用原版共享地图数据；读取前会校验共享数据组的边界，异常时不会显示不完整背景。'
       + '点选场景可切换当前区域，应用前不会写入；长按场景图片可直接打开完整地图。完整地图只在本机内存解码，不上传也不保存。';
   } catch (error) {
     if (seq !== state.modifierRegionSeq) return;
