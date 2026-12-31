@@ -400,6 +400,15 @@
           <p class="setting-help" id="modSignNext">正在读取星座血统…</p>
           <p class="setting-help">限制：V9 的星座 Kid/Young/Adult 固定立绘已经画出该星座的眼睛与配色，因此原版眼睛/颜色基因即使被遗传，也不会改变这些星座立绘的外观；非星座血统的原版角色仍按原版外观显示。</p>
         </details>
+        <details class="modifier-details" id="modGrowthBox" hidden>
+          <summary>成长预测 · V9 固件规则</summary>
+          <div class="modifier-pet" id="modGrowthCurrent">正在读取成长条件…</div>
+          <p class="modifier-growth-next" id="modGrowthNext">正在预测下一阶段…</p>
+          <p class="setting-help" id="modGrowthInputs"></p>
+          <div id="modGrowthWarnings"></div>
+          <p class="setting-help" id="modGrowthTiming"></p>
+          <p class="setting-help">预测只读取本地存档与 ROM 中的 V9 查表，不修改游戏。V9 的实际成长由固件事件触发；本工具不预测需要等待多久，也不把尚未经过自然成长实测的计时解释成小时数。</p>
+        </details>
         <details class="modifier-details" open>
           <summary>饱腹、幸福与健康</summary>
           <div class="modifier-grid">
@@ -436,7 +445,7 @@
         <details class="modifier-details">
           <summary>星球等级、基因（Cell）与生态区域</summary>
           <div class="modifier-grid">
-            <label class="modifier-field" for="modField">当前区域（原版 Fields）
+            <label class="modifier-field" for="modField">当前区域
               <select id="modField"></select>
             </label>
             <label class="modifier-field" for="modLevel">等级 / 星球等级（0–10）
@@ -446,6 +455,8 @@
           <p class="setting-help" id="modFieldHelp">正在读取当前区域…</p>
           <div id="modCells" class="modifier-grid"></div>
           <p class="setting-help" id="modCellsHelp">field DNA/Cell 列表决定宠物可用的区域/基因。原版 Tropical/Glacier ROM 只有 Tropical、Glacier、Forest 三个；Land、Water、Sky 六区域切换需要 ParaLab/Paramix 的六区域 ROM 合并补丁和其他来源固件。</p>
+          <p class="setting-help" id="modAreaProgressHelp">V9 新增区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数与生态成熟度可单独修改。前六个原版区域没有这套独立 bank。</p>
+          <div id="modAreaProgress"></div>
           <div id="modPlanetBox" class="modifier-planets" hidden>
             <label class="modifier-field" for="modPlanet">当前星球
               <select id="modPlanet"></select>

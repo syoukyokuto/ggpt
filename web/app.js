@@ -42,9 +42,11 @@ for (const id of [
   'modPreviewStatus', 'modColorSwatches',
   'modChar', 'modEyes', 'modColor', 'modAge',
   'modSignBox', 'modSign', 'modSignHelp', 'modSignNext', 'btnModSignSync',
+  'modGrowthBox', 'modGrowthCurrent', 'modGrowthNext', 'modGrowthInputs', 'modGrowthWarnings', 'modGrowthTiming',
   'modHunger', 'modHappy', 'modCleanliness', 'modFuel', 'modMistakes',
   'modMeals', 'modHappyCount', 'modSick', 'modVitamin', 'modClearPoop',
-  'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp', 'modPlanetBox',
+  'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp',
+  'modAreaProgress', 'modAreaProgressHelp', 'modPlanetBox',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
   'btnModBookViewedAll', 'btnModBookUnviewedAll',
@@ -1225,10 +1227,70 @@ function updateV9SignHint() {
   const base = stage === 2 ? 2200 : stage === 3 ? 3200 : stage === 4 ? 4200 : null;
   if (base) {
     const nextId = base + sign - 1;
-    dom.modSignNext.textContent = `${v9SignName(sign)} 血统优先生长：下一阶段为 ${modifierCharacterName(info, nextId)}（阶段 ${stage + 1}）。`;
+    if (stage === 2) {
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：满足 field DNA 多数门槛后，下一阶段为 ${modifierCharacterName(info, nextId)}（Kid）；没有 slot 达到 4 个时会先走 4017，血统不能绕过。`;
+    } else if (stage === 3) {
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：成长计时未达到 V9 的 0x189C0 阈值时，下一阶段为 ${modifierCharacterName(info, nextId)}（Young）；达到阈值会走 4017，血统不能绕过。`;
+    } else {
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：下一阶段（Adult）为 ${modifierCharacterName(info, nextId)}。`;
+    }
   } else {
     dom.modSignNext.textContent = `${v9SignName(sign)} 血统：当前阶段 ${stage ?? '未知'}，下一阶段将由 V9 星座路线决定。`;
   }
+}
+
+const V9_GROWTH_STAGE_NAMES = { 2: '2（幼体）', 3: '3（Kid）', 4: '4（Young）', 5: '5（Adult）' };
+const V9_GROWTH_ROUTE_NAMES = {
+  sign: '星座血统强制路线',
+  extra: 'V9 新区域 profile 查表',
+  'extra-mature': 'V9 新区域成熟度 3 的成人 mirror',
+  base: '当前区域、最近饮食与照顾等级查表',
+  fallback: 'V9 的 4017 分支',
+};
+
+function renderModifierGrowth(info) {
+  const growth = info.growth;
+  dom.modGrowthBox.hidden = !info.features?.v9;
+  dom.modGrowthWarnings.replaceChildren();
+  if (!info.features?.v9) return;
+  if (!growth?.supported) {
+    dom.modGrowthCurrent.textContent = growth?.reason || '当前 ROM 的 V9 成长表无法识别。';
+    dom.modGrowthNext.textContent = '未启用成长预测。';
+    dom.modGrowthInputs.textContent = '';
+    dom.modGrowthTiming.textContent = '';
+    return;
+  }
+  const current = growth.current;
+  const diet = current.diet === 3
+    ? '并列或无记录（按 diet=3 分支）'
+    : `食物 ${current.foodGroup[current.diet]} 唯一最多`;
+  const majority = current.majority === 3
+    ? '没有 slot 达到 4 个'
+    : `slot ${current.majority}（字段 ${current.majoritySlots[current.majority]}，${current.majorityCounts[current.majority]} 个）`;
+  dom.modGrowthCurrent.textContent =
+    `当前阶段 ${V9_GROWTH_STAGE_NAMES[current.stage] || current.stage} · #${current.bodyId} · 当前区域 ${info.field?.names?.[current.region] || current.region}`
+    + `${current.sign ? ` · 有效星座血统 ${v9SignName(current.sign)}` : ' · 无有效星座血统'}`
+    + ` · 最近饮食 [${current.foodHistory.join(', ') || '无'}] → ${diet}`
+    + ` · 成长照顾等级 ${current.care}（可见失误 ${current.careInputs.mistakes}，喂食 ${current.careInputs.meals}，照顾 ${current.careInputs.happyCount}）`
+    + ` · field DNA 多数结果：${majority}`
+    + `${current.extraRoute ? ` · 新区成熟度 ${current.extraMaturity}` : ''}`;
+  if (growth.next) {
+    const next = growth.next;
+    dom.modGrowthNext.textContent =
+      `下一阶段预测：阶段 ${V9_GROWTH_STAGE_NAMES[next.stage] || next.stage} · ${modifierCharacterName(info, next.id)}。`
+      + `路线：${V9_GROWTH_ROUTE_NAMES[next.route] || next.route}。`;
+  } else {
+    dom.modGrowthNext.textContent = '当前已经是成体（阶段 5），没有下一成长阶段。';
+  }
+  dom.modGrowthInputs.textContent =
+    `饮食查表输入：group ${current.foodGroup.join('/')}，三项计数 [${current.foodCounts.join(', ')}]，最近 ${current.foodHistory.length} 条记录。`;
+  for (const warning of growth.warnings || []) {
+    const paragraph = document.createElement('p');
+    paragraph.className = 'modifier-growth-warning';
+    paragraph.textContent = `注意：${warning}`;
+    dom.modGrowthWarnings.append(paragraph);
+  }
+  dom.modGrowthTiming.textContent = growth.timing || '';
 }
 
 function fillModifierCharacterSelect(select, characters, currentId, currentStage) {
@@ -1321,6 +1383,14 @@ function fieldCharacterFor(info, id, targetFieldId) {
 
 function modifierFieldHelp(info) {
   if (!info?.field) return '当前版本没有可切换的区域字段。';
+  if (info.features?.v9) {
+    const target = modifierFieldTarget(info);
+    const fieldText = target && target.index !== info.field.value
+      ? `${info.field.name} → ${target.name}`
+      : `当前区域：${info.field.name}`;
+    return `${fieldText}。V9 直接在 11 个区域之间切换，不会替换当前角色、宠物状态或 field DNA/Cell；`
+      + '后五个新区域的到访次数与成熟度保存在下方各自的独立 bank。';
+  }
   if (info.field.six) return '当前是六区域 ROM；当前 Tama 的三区域切换暂不支持，区域存档切换仍需设备菜单方案。';
   if (!info.field.supported) return '当前存档没有可切换的区域字段。';
   const target = modifierFieldTarget(info);
@@ -1341,6 +1411,10 @@ function modifierFieldHelp(info) {
 function applyModifierFieldMapping() {
   const info = state.modifierInfo;
   if (!info?.field?.supported) return;
+  if (info.features?.v9) {
+    dom.modFieldHelp.textContent = modifierFieldHelp(info);
+    return;
+  }
   const target = modifierFieldTarget(info);
   if (!target) return;
   const body = parseModifierCharacterValue(dom.modChar.value);
@@ -1488,6 +1562,8 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modVitamin.checked = false;
     dom.modClearPoop.checked = false;
     dom.modCells.replaceChildren();
+    dom.modAreaProgress.replaceChildren();
+    dom.modAreaProgressHelp.textContent = '没有可用的区域进度数据。';
     dom.modField.replaceChildren();
     dom.modField.disabled = true;
     dom.modFieldHelp.textContent = '当前版本没有可切换的区域字段。';
@@ -1504,6 +1580,12 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modSign.disabled = true;
     dom.modSignNext.textContent = '没有可用的星座血统数据。';
     dom.btnModSignSync.disabled = true;
+    dom.modGrowthBox.hidden = true;
+    dom.modGrowthCurrent.textContent = '没有可用的成长预测数据。';
+    dom.modGrowthNext.textContent = '';
+    dom.modGrowthInputs.textContent = '';
+    dom.modGrowthWarnings.replaceChildren();
+    dom.modGrowthTiming.textContent = '';
     dom.modMissionsHelp.textContent = '没有可用的任务数据。';
     dom.btnModCareFill.disabled = true;
     dom.btnModBookAll.disabled = true;
@@ -1529,6 +1611,8 @@ function renderModifierAdvancedInfo(info, busy) {
   dom.modAge.disabled = busy || !pet.alive;
   if (!info.appearance?.supported) {
     dom.modAppearanceHelp.textContent = `当前 ROM 不支持外观重绘：${info.appearance?.reason || '缺少可用的外观重建表'}。角色、眼睛和颜色修改已禁用。`;
+  } else if (info.appearance.status === 'native') {
+    dom.modAppearanceHelp.textContent = '当前 H717 ROM 已通过双签名验证，带有受 0xFF000000 保护的原生外观重建路径（helper 0xC794C）。修改角色/眼睛/颜色/阶段后只设置存档标记，不安装旧版 54 字节补丁。';
   } else if (info.appearance.status === 'patched') {
     dom.modAppearanceHelp.textContent = '外观重建补丁已在当前存档的 Flash 覆盖层中；修改角色/眼睛/颜色后游戏会按新外观重绘。';
   } else if (info.appearance.status === 'stock') {
@@ -1556,6 +1640,7 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modSign.replaceChildren();
     dom.modSignNext.textContent = '当前 ROM 未检测到 V9 星座血统结构。';
   }
+  renderModifierGrowth(info);
 
   const careDisabled = busy || !pet.alive;
   for (const [id, value] of [
@@ -1606,11 +1691,61 @@ function renderModifierAdvancedInfo(info, busy) {
       dom.modCells.append(label);
     }
     const names = info.cells.names?.join(' / ') || '';
-    dom.modCellsHelp.textContent = info.sixField
-      ? `当前检测到六区域补丁标记（${names}）；field DNA/Cell 数量总和不能超过 11。`
-      : `当前 ROM 提供 ${info.cells.ids.length} 个基因/Cell 区域：${names}；数量总和不能超过 11。Land/Water/Sky 六区域切换需要六区域 ROM 合并补丁和其他来源固件。`;
+    dom.modCellsHelp.textContent = v9
+      ? `V9 提供 11 个区域基因/Cell：${names}；每项可独立计数，总和不能超过 11。`
+      : info.sixField
+        ? `当前检测到六区域补丁标记（${names}）；field DNA/Cell 数量总和不能超过 11。`
+        : `当前 ROM 提供 ${info.cells.ids.length} 个基因/Cell 区域：${names}；数量总和不能超过 11。Land/Water/Sky 六区域切换需要六区域 ROM 合并补丁和其他来源固件。`;
   } else {
     dom.modCellsHelp.textContent = '当前存档没有可识别的生态区域列表。';
+  }
+
+  dom.modAreaProgress.replaceChildren();
+  dom.modAreaProgress.hidden = !v9;
+  dom.modAreaProgressHelp.hidden = !v9;
+  if (v9 && Array.isArray(info.regions)) {
+    const writes = info.regions.filter((region) => region.writes);
+    dom.modAreaProgressHelp.textContent = 'V9 新区域 6–10 的独立 bank 位于 q+0xFC8–q+0xFFE；到访次数记录访问次数、不参与成长判定，生态成熟度用于成人形态 mirror 外观。前六个原版区域没有这套独立计数。';
+    for (const region of info.regions) {
+      const row = document.createElement('div');
+      row.className = 'modifier-area-row';
+      const name = document.createElement('div');
+      name.className = 'modifier-area-name';
+      name.textContent = `${region.id}. ${region.name}`;
+      row.append(name);
+      if (!region.writes) {
+        const note = document.createElement('span');
+        note.className = 'modifier-area-note';
+        note.textContent = '原版路线 · 无独立 bank';
+        row.append(note);
+      } else {
+        const makeInput = (field, labelText, min, max, value) => {
+          const label = document.createElement('label');
+          label.className = 'modifier-field modifier-area-field';
+          label.textContent = labelText;
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.min = String(min);
+          input.max = String(max);
+          input.step = '1';
+          input.inputMode = 'numeric';
+          input.dataset.areaRegion = String(region.id);
+          input.dataset.areaField = field;
+          input.value = String(value ?? 0);
+          input.disabled = busy;
+          label.append(input);
+          return label;
+        };
+        row.append(
+          makeInput('visits', '到访次数（0–255）', 0, 255, region.visits),
+          makeInput('maturity', '生态成熟度（0–3）', 0, 3, region.maturity),
+        );
+      }
+      dom.modAreaProgress.append(row);
+    }
+    if (!writes.length) dom.modAreaProgressHelp.textContent = '当前 V9 存档没有可写的区域进度 bank。';
+  } else {
+    dom.modAreaProgressHelp.textContent = '当前版本没有 V9 新区域独立进度。';
   }
 
   if (info.family === 'neon' && info.planet !== null && info.planet !== undefined) {
@@ -2109,6 +2244,27 @@ function readModifierAdvancedForm() {
       if (sign < 0 || sign > 12) throw new Error('星座血统必须是 0–12');
       changes.sign = sign;
       labels.push(sign ? `星座血统 → ${v9SignName(sign)}` : '清除星座血统（无）');
+    }
+  }
+
+  if (info.features?.v9 && Array.isArray(info.regions)) {
+    const progress = [];
+    const labelsProgress = [];
+    for (const region of info.regions) {
+      if (!region.writes) continue;
+      const visitsInput = dom.modAreaProgress.querySelector(`input[data-area-region="${region.id}"][data-area-field="visits"]`);
+      const maturityInput = dom.modAreaProgress.querySelector(`input[data-area-region="${region.id}"][data-area-field="maturity"]`);
+      if (!visitsInput || !maturityInput) continue;
+      const visits = modifierIntegerFromInput(visitsInput, 0, 255, `${region.name} 到访次数`);
+      const maturity = modifierIntegerFromInput(maturityInput, 0, 3, `${region.name} 生态成熟度`);
+      if (visits !== region.visits || maturity !== region.maturity) {
+        progress.push([region.id, visits, maturity]);
+        labelsProgress.push(`${region.name} 到访 ${region.visits}→${visits}、成熟度 ${region.maturity}→${maturity}`);
+      }
+    }
+    if (progress.length) {
+      changes.areaProgress = progress;
+      labels.push(`区域进度：${labelsProgress.join('；')}`);
     }
   }
 

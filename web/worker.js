@@ -13,6 +13,7 @@ import {
   PROFILE_FIELD_NAMES, u16, u32,
   detectModFeatures,
 } from './modifier.js';
+import { predictV9GrowthFromImage } from './growth.js';
 
 const CLOCK = 96_000_000;
 const wasmReady = init();
@@ -281,9 +282,12 @@ function modifierInfo(includeCatalog = true) {
   const features = detectModFeatures(image, characters, context.family);
   const sign = features.v9 ? context.settings.page[0xFC4] : null;
   const pet = context.analysis.pet;
-  const advanced = analyzeAdvancedSettings(context.settings.page, context.family);
+  const advanced = analyzeAdvancedSettings(context.settings.page, context.family, features);
   const book = buildBookRoster(characters, context.family, context.settings.page, features);
   const appearance = appearancePatchInfo(image, context.family);
+  const growth = features.v9
+    ? predictV9GrowthFromImage(context.settings.page, image)
+    : null;
   const characterName = characterById.get(pet.characterId)?.name || '';
   const eyeName = characterById.get(pet.eyeId)?.name || '';
   return {
@@ -301,6 +305,7 @@ function modifierInfo(includeCatalog = true) {
     profileFields: PROFILE_FIELD_NAMES[context.family] || [],
     cells: advanced.cells,
     field: advanced.field,
+    regions: advanced.regions,
     missions: advanced.missions,
     stars: advanced.stars,
     planet: advanced.planet,
@@ -308,6 +313,7 @@ function modifierInfo(includeCatalog = true) {
     book,
     features,
     sign,
+    growth,
     appearance,
     sixField: context.family === 'gen3' && context.settings.page[0xF0F] === 0x5A,
     rtcSeconds: machine.rtc(),

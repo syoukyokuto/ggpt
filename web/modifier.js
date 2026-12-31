@@ -98,6 +98,12 @@ export const PROFILE_FIELD_IDS = {
   neon: [7, 8, 9],
 };
 
+/** V9's eleven regions in the order used by the save/field DNA and UI. */
+export const V9_REGION_NAMES = [
+  'Tropical', 'Glacier', 'Forest', 'Land', 'Water', 'Sky',
+  'Sakura', 'Ocean', 'Star Forest', 'Snow Village', 'Future City',
+];
+
 export const MISSION_NAMES = [
   'Feed Meals', 'Feed Snacks', 'Clean Tamas', 'Play Wins', 'Clean Poop', 'Collect Poop',
   'Fast Collections', 'Visit Planets', 'Put to Sleep', 'Wake Tamas', 'Connections', 'Send Gifts',
@@ -343,6 +349,9 @@ function editMission(page, family, index, complete) {
 
 function cellIdsFor(page, family, config) {
   if (config?.ids?.length) return config.ids.slice();
+  if (family === 'gen3' && config?.features?.v9) {
+    return Array.from({ length: 11 }, (_, id) => id);
+  }
   if (family === 'gen3' && page[0xF0F] === 0x5A) return [0, 1, 2, 3, 4, 5];
   return [0, 1, 2];
 }
@@ -353,23 +362,55 @@ function rawCellIds(page, family, config) {
   if (count > MAX_CELLS) return null;
   const ids = [...page.subarray(at + 1, at + 1 + count)];
   const split = !!config?.split;
-  const legacy = split && page[0xF0F] !== 0x5A && page[0xF04] === 1;
+  const legacy = split && !config?.features?.v9 && page[0xF0F] !== 0x5A && page[0xF04] === 1;
   return ids.map((id) => (legacy && id < 3 && (cellIdsFor(page, family, config).length === 6 || id === 1) ? id + 3 : id));
 }
 
-export function analyzeAdvancedSettings(page, family) {
+/** Decode the current V9 region from the V7/V9 field state and six-set bit. */
+export function v9CurrentRegion(page) {
+  if (!page || page.length < 0x1000) return null;
+  const state = page[0xFC0];
+  if (page[0xFC1] === 0xB7 && state >= 1 && state <= 5) return state + 5;
+  const base = page[0x1F3];
+  if (base > 2) return null;
+  return base + (page[0xF04] === 1 ? 3 : 0);
+}
+
+/** Switch the V9 current region without touching the pet or its DNA cells. */
+export function setV9Region(page, region) {
+  const value = editorNumber(region, 10);
+  if (value >= 6) {
+    page[0xFC0] = value - 5;
+    page[0xFC1] = 0xB7;
+    page[0x1F3] = 0;
+    page[0xF04] = 0;
+  } else {
+    // Keep the V7/V9 extension magic in q+0xFC1.  Only q+0xFC0=0 means the
+    // native regions are active; clearing the magic could make the game's
+    // bank initialiser treat existing area progress as an unknown save.
+    page[0xFC0] = 0;
+    page[0x1F3] = value < 3 ? value : value - 3;
+    page[0xF04] = value >= 3 ? 1 : 0;
+  }
+}
+
+export function analyzeAdvancedSettings(page, family, features = null) {
   assertPage(page);
   const layout = SAVE_LAYOUT[family];
   if (!layout) throw new Error('不支持的存档家族');
   const at = PET_LAYOUT[family].tama;
-  const knownIds = cellIdsFor(page, family);
-  const rawIds = rawCellIds(page, family, { ids: knownIds, split: knownIds.length > 3 });
+  const knownIds = cellIdsFor(page, family, { features });
+  const rawIds = rawCellIds(page, family, { ids: knownIds, split: knownIds.length > 3, features });
   const cells = rawIds
     ? {
         ids: knownIds,
-        names: knownIds.map((id) => PROFILE_FIELD_NAMES[family]?.[id] || (family === 'gen3'
-          ? ['Tropical', 'Glacier', 'Forest', 'Land', 'Water', 'Sky'][id] || `Field ${id}`
-          : `Field ${id}`)),
+        names: knownIds.map((id) => (
+          features?.v9 && family === 'gen3'
+            ? V9_REGION_NAMES[id] || `Field ${id}`
+            : PROFILE_FIELD_NAMES[family]?.[id] || (family === 'gen3'
+              ? ['Tropical', 'Glacier', 'Forest', 'Land', 'Water', 'Sky'][id] || `Field ${id}`
+              : `Field ${id}`)
+        )),
         rawIds,
         counts: knownIds.map((id) => ({ id, count: rawIds.filter((value) => value === id).length })),
         total: rawIds.length,
@@ -398,7 +439,34 @@ export function analyzeAdvancedSettings(page, family) {
   const ids = PROFILE_FIELD_IDS[family] || [];
   const fieldOffset = layout.field;
   let field = null;
-  if (fieldOffset !== null && fieldOffset !== undefined && names.length) {
+  let regions = null;
+  if (family === 'gen3' && features?.v9 && fieldOffset !== null && fieldOffset !== undefined) {
+    const current = v9CurrentRegion(page);
+    field = {
+      supported: current !== null,
+      six: false,
+      value: current ?? 0,
+      name: current !== null ? V9_REGION_NAMES[current] : `Field ${current}`,
+      names: V9_REGION_NAMES.slice(),
+      ids: V9_REGION_NAMES.map((_, id) => id),
+      v9: true,
+      mapping: false,
+    };
+    regions = V9_REGION_NAMES.map((name, id) => {
+      if (id < 6) return { id, name, kind: 'native', visits: null, maturity: null };
+      const bank = 0xFC8 + (id - 6) * 11;
+      return {
+        id,
+        name,
+        kind: 'extra',
+        writes: true,
+        bank,
+        visits: page[bank + 9],
+        maturity: page[bank + 10],
+        unlocked: !!page[bank + 8],
+      };
+    });
+  } else if (fieldOffset !== null && fieldOffset !== undefined && names.length) {
     const value = page[fieldOffset];
     const six = family === 'gen3' && page[0xF0F] === 0x5A;
     field = {
@@ -417,6 +485,7 @@ export function analyzeAdvancedSettings(page, family) {
     planet: family === 'neon' ? page[0x207] : null,
     planets: family === 'neon' ? page[0x89] & 7 : null,
     field,
+    regions,
   };
 }
 
@@ -544,21 +613,45 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
       next[origin + 2] &= ~1;
     }
   }
+  const v9Fields = family === 'gen3' && !!config?.features?.v9;
   if (changes.field !== undefined) {
-    const names = PROFILE_FIELD_NAMES[family] || [];
-    const fieldOffset = layout.field;
-    if (fieldOffset === null || fieldOffset === undefined || !names.length) throw new Error('当前版本没有当前区域字段');
-    if (family === 'gen3' && next[0xF0F] === 0x5A && changes.sixSet === undefined) throw new Error('六区域 ROM 的当前区域切换需使用区域存档功能，暂不支持直接改写');
-    const value = editorNumber(changes.field, names.length - 1);
-    next[fieldOffset] = value;
+    if (v9Fields) {
+      setV9Region(next, changes.field);
+    } else {
+      const names = PROFILE_FIELD_NAMES[family] || [];
+      const fieldOffset = layout.field;
+      if (fieldOffset === null || fieldOffset === undefined || !names.length) throw new Error('当前版本没有当前区域字段');
+      if (family === 'gen3' && next[0xF0F] === 0x5A && changes.sixSet === undefined) throw new Error('六区域 ROM 的当前区域切换需使用区域存档功能，暂不支持直接改写');
+      const value = editorNumber(changes.field, names.length - 1);
+      next[fieldOffset] = value;
+    }
   }
   if (changes.sixSet !== undefined) {
+    if (v9Fields) throw new Error('V9 的十一区域由 q+0xFC0/0xFC1、q+0x1F3 与 q+0xF04 联合管理，不能单独写 sixSet');
     if (family !== 'gen3') throw new Error('只有 Tropical/Glacier 六区域 ROM 有六区域组切换');
     next[0xF04] = changes.sixSet ? 1 : 0;
   }
+  if (changes.areaProgress !== undefined) {
+    if (!v9Fields) throw new Error('当前 ROM 未检测到 V9 新区进度 bank，禁止写入 q+0xFC8–q+0xFFE');
+    if (!Array.isArray(changes.areaProgress)) throw new Error('区域进度修改格式错误');
+    for (const entry of changes.areaProgress) {
+      if (!Array.isArray(entry) || entry.length !== 3) throw new Error('区域进度修改格式错误');
+      const region = editorNumber(entry[0], 10);
+      if (region < 6) throw new Error('只有 V9 新增区域 6–10 有独立到访/成熟度 bank');
+      const visits = editorNumber(entry[1], 255);
+      const maturity = editorNumber(entry[2], 3);
+      const bank = 0xFC8 + (region - 6) * 11;
+      next[bank + 9] = visits;
+      next[bank + 10] = maturity;
+    }
+  }
   if (changes.cells) {
     const known = cellIdsFor(next, family, config);
-    const before = rawCellIds(next, family, { ids: known, split: known.length > 3 });
+    const before = rawCellIds(next, family, {
+      ids: known,
+      split: known.length > 3,
+      features: config?.features,
+    });
     if (!before) throw new Error('当前存档的区域列表无法识别');
     const counts = new Map();
     for (const entry of changes.cells) {
@@ -1128,6 +1221,22 @@ export function detectModFeatures(image, catalog = [], family = '') {
 // ---------------------------------------------------------------------------
 
 export const APPEARANCE_PENDING = 0xFF000000;
+// H717 Gen3 (Paradise 11, including V7/V8/V9) already contains the guarded
+// appearance rebuild in a helper.  It is a third build variant, not the older
+// stock or ParaLab-patched 54-byte sequence.  It must never be overwritten by
+// the legacy installer.
+const H717_NATIVE_APPEARANCE_SITE = 0x48A50;
+const H717_NATIVE_APPEARANCE_SITE_BYTES = Uint8Array.from(
+  ('41f6e430c1f60000b0f805000009c007e8b1ffe77ef072ff0de00001b1f81401a1f816010120' +
+   'a1f81e0191f8290140f01f0081f829012af0f7fd41f6e431c1f6000131f8050f20f010000880ffe7').match(/../g),
+  (byte) => parseInt(byte, 16),
+);
+const H717_NATIVE_APPEARANCE_HELPER = 0xC794C;
+const H717_NATIVE_APPEARANCE_HELPER_BYTES = Uint8Array.from(
+  ('40f6e831c1f600014ef20c10c6f2dc000068b0f17f4f00d17047b1f81401a1f816010120a1f81e01' +
+   '91f8290140f01f0081f829017047').match(/../g),
+  (byte) => parseInt(byte, 16),
+);
 const APPEARANCE_REBUILD = [
   {
     family: 'gen1', offset: 0x41E84, flag: '41f69c31', record: 'de02', delta: 'f861',
@@ -1160,6 +1269,19 @@ export function appearancePatchInfo(image, family) {
   const table = u32(image, layout.table);
   if (table !== ((0x60000000 + layout.active) >>> 0)) {
     return { supported: false, reason: '当前 ROM 没有可用的外观重建表' };
+  }
+  if (family === 'gen3' &&
+      sameBytes(image, H717_NATIVE_APPEARANCE_SITE, H717_NATIVE_APPEARANCE_SITE_BYTES) &&
+      sameBytes(image, H717_NATIVE_APPEARANCE_HELPER, H717_NATIVE_APPEARANCE_HELPER_BYTES)) {
+    return {
+      supported: true,
+      status: 'native',
+      page: H717_NATIVE_APPEARANCE_SITE & ~0xFFF,
+      offset: H717_NATIVE_APPEARANCE_SITE & 0xFFF,
+      length: H717_NATIVE_APPEARANCE_SITE_BYTES.length,
+      helper: H717_NATIVE_APPEARANCE_HELPER,
+      reason: 'H717 原生外观重建代码（0xFF000000 保护）已验证；不需要旧版 54 字节补丁',
+    };
   }
   const current = image.subarray(profile.offset, profile.offset + profile.stock.length);
   const equal = (expected) => expected.every((byte, index) => current[index] === byte);
