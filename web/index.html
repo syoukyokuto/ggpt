@@ -241,297 +241,358 @@
       <button class="modal-close" type="button" data-close="settingsDialog" aria-label="关闭">×</button>
     </div>
     <div class="modal-body settings-body">
-      <section class="settings-section" id="habitatPanel" hidden>
-        <h3>原版宠物 · 地图实验</h3>
-        <p class="setting-help" id="habitatInfo"></p>
-        <p id="habitatCare" class="setting-help" hidden></p>
-        <div id="habitatChoices"></div>
-        <p class="setting-help">健康时，快乐达到 10 会出现花雨和流星，饱食达到 3 会引来鱼群和列车，清洁达到 2 会点亮极光。数值取自最近的游戏存档页。</p>
-        <p class="setting-help">热带区限定。保留原版养成和进化规则。通过存档可切回原进度。</p>
-      </section>
-      <button type="button" class="secondary" data-atlas>独立地图试玩 · 向导角色</button>
-      <section class="settings-section">
-        <label class="switch-row" for="touchToggle">
-          <span><strong>屏幕触控</strong>
-            <small>识别到三、四行菜单时点选进入。两行菜单请用 B 确认第二项。其他画面点上、下移动，中间确认。左滑 A，右滑 C，双指缩放。放大后拖动平移。</small>
-          </span>
-          <input id="touchToggle" type="checkbox" checked>
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-      </section>
-      <section class="settings-section">
-        <h3>声音</h3>
-        <label class="switch-row" for="soundToggle">
-          <span>
-            <strong>开启蜂鸣器声音</strong>
-            <small>Capybara 核心的 PWM 音频，实时合成</small>
-          </span>
-          <input id="soundToggle" type="checkbox" checked>
-          <span class="switch" aria-hidden="true"></span>
-        </label>
-        <label class="slider-row" for="volumeRange">
-          <span>音量</span>
-          <input id="volumeRange" type="range" min="0" max="100" step="1" value="65">
-          <output id="volumeValue">65</output>
-        </label>
-      </section>
-      <section class="settings-section">
-        <h3 id="qualityLabel">画质增强</h3>
-        <div class="segmented" role="group" aria-labelledby="qualityLabel">
-          <button type="button" data-quality="1">原画</button>
-          <button type="button" data-quality="2">2×</button>
-          <button type="button" data-quality="4">4×</button>
-          <button type="button" data-quality="6">6×</button>
-        </div>
-        <p class="setting-help">xBRZ 平滑像素边缘。建议先试 4×，卡顿时可切回原画。</p>
-      </section>
-      <section class="settings-section">
-        <h3>速度与暂停</h3>
-        <div class="segmented" id="speedButtons" role="group" aria-label="游戏速度">
-          <button type="button" data-speed="0.5">0.5×</button>
-          <button type="button" data-speed="1">1×</button>
-          <button type="button" data-speed="2">2×</button>
-          <button type="button" data-speed="4">4×</button>
-        </div>
-        <div class="inline-actions">
-          <button id="btnPause" class="secondary small" type="button">暂停</button>
-          <button id="btnZoomReset" class="secondary small" type="button">重置屏幕缩放</button>
-        </div>
-        <p class="setting-help">游戏速度会同时推进模拟器周期和 RTC，加速时蜂鸣器仍保持正常音高。实际可达速度受设备性能限制，本机诊断显示约 4 秒滚动平均值。</p>
-      </section>
-      <section class="settings-section">
-        <h3>存档修改器（本机）</h3>
-        <p class="setting-help">修改器的全部功能已整合在此“设置”面板中：时间跳跃、金币与道具、宠物/状态/外观、区域与图鉴。每次写入前会自动创建一个“修改前备份”存档。</p>
-        <div class="inline-actions">
-          <button id="btnOpenModifier" class="secondary small" type="button">刷新修改器</button>
-        </div>
-      </section>
+      <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="pet" aria-controls="settingsPanelPet">宠物状态</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="look" aria-controls="settingsPanelLook">角色外观</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="sign" aria-controls="settingsPanelSign">星座遗传</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="world" aria-controls="settingsPanelWorld">场景生态</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="dna" aria-controls="settingsPanelDna">DNA Cell</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="book" aria-controls="settingsPanelBook">图鉴收集</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="economy" aria-controls="settingsPanelEconomy">金钱道具</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="growth" aria-controls="settingsPanelGrowth">成长进化</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="backup" aria-controls="settingsPanelBackup">存档备份</button>
+        <button type="button" class="settings-tab" role="tab" data-settings-tab="advanced" aria-controls="settingsPanelAdvanced">高级设置</button>
+      </nav>
+      <div class="settings-toolbar">
+        <div id="modifierStatus" class="modifier-status">正在读取存档…</div>
+        <button id="btnOpenModifier" class="secondary small" type="button">刷新修改器</button>
+      </div>
+      <div class="modifier-advanced settings-panels" id="modifierAdvanced">
 
-      <div id="modifierStatus" class="modifier-status">正在读取存档…</div>
-      <section class="settings-section">
-        <h3>时间跳跃</h3>
-        <p class="setting-help">相当于让游戏离线一段时间后恢复：推进 RTC 并触发游戏的离线补偿。会按时间改变宠物状态和游戏事件，不能保证可以撤销；需要回退时请使用自动创建的备份存档。</p>
-        <div class="inline-actions">
-          <button class="secondary small" type="button" data-skip-seconds="3600">+1 小时</button>
-          <button class="secondary small" type="button" data-skip-seconds="21600">+6 小时</button>
-          <button class="secondary small" type="button" data-skip-seconds="86400">+1 天</button>
-          <button class="secondary small" type="button" data-skip-seconds="604800">+7 天</button>
-        </div>
-      </section>
-      <section class="settings-section">
-        <h3>金币（Tamapoints）</h3>
-        <div class="modifier-line"><span>当前金币</span><strong id="modPoints">—</strong></div>
-        <div class="modifier-inline">
-          <label class="modifier-field" for="modPointsInput">设置为
-            <input id="modPointsInput" type="number" min="0" max="99999" step="1" inputmode="numeric">
-          </label>
-          <button id="btnModPointsApply" class="primary small" type="button">应用金币</button>
-          <button id="btnModPointsMax" class="secondary small" type="button">设为 99,999</button>
-        </div>
-      </section>
-      <section class="settings-section">
-        <h3>道具</h3>
-        <div class="modifier-line"><span>背包已有</span><strong id="modItemSummary">—</strong></div>
-        <label class="modifier-field" for="modItemSelect">选择道具
-          <select id="modItemSelect"></select>
-        </label>
-        <div class="modifier-inline">
-          <label class="modifier-field" for="modItemCountInput">数量
-            <input id="modItemCountInput" type="number" min="0" max="15" step="1" inputmode="numeric">
-          </label>
-          <button id="btnModItemApply" class="primary small" type="button">应用该项</button>
-        </div>
-        <div class="inline-actions">
-          <button id="btnModFillItems" class="secondary small" type="button">全部现有道具补满（15）</button>
-          <button id="btnModAddMissing" class="secondary small" type="button">添加全部缺失普通道具</button>
-        </div>
-        <p class="setting-help" id="modCatalogHelp">道具名称从你自己的 ROM 扫描得到，不随网站发布；添加缺失道具会跳过游戏的固定道具。</p>
-      </section>
-      <section class="settings-section modifier-advanced" id="modifierAdvanced">
-        <div class="modifier-advanced-title">
-          <h3>宠物、状态与进度（高级）</h3>
-          <p class="setting-help">这些字段来自 ParaLab 的已验证存档布局，修改前会自动保存并创建“修改前备份”。金币/道具/时间快捷操作在高级表单有未应用修改时暂时禁用。</p>
-          <p id="modAdvancedDirtyHint" class="modifier-dirty-hint" hidden>高级表单有未应用的修改。请应用或点击“放弃修改”。</p>
-        </div>
-        <div class="modifier-pet" id="modPet">—</div>
-        <details class="modifier-details" open>
-          <summary>宠物与外观</summary>
-          <div class="modifier-preview-pair">
-            <figure class="modifier-preview-card">
-              <canvas id="modPreviewBefore" width="128" height="128"></canvas>
-              <figcaption id="modPreviewBeforeLabel">修改前</figcaption>
-            </figure>
-            <figure class="modifier-preview-card">
-              <canvas id="modPreviewAfter" width="128" height="128"></canvas>
-              <figcaption id="modPreviewAfterLabel">修改后</figcaption>
-            </figure>
-          </div>
-          <p class="setting-help" id="modPreviewStatus">正在加载在线角色预览图…</p>
-          <p class="setting-help">角色预览图由 <a href="https://iceomort.github.io/tamaparageneratorv2/" target="_blank" rel="noopener">TamaParaGenerator v2</a> 在线提供；游戏素材版权属 Bandai，不随本应用缓存。</p>
-          <div class="modifier-grid">
-            <label class="modifier-field" for="modChar">角色（含阶段）
-              <select id="modChar"></select>
-            </label>
-            <label class="modifier-field" for="modEyes">眼睛（同阶段）
-              <select id="modEyes"></select>
-            </label>
-            <label class="modifier-field" for="modColor">身体颜色
-              <select id="modColor"></select>
-            </label>
-            <label class="modifier-field" for="modAge">年龄（天）
-              <input id="modAge" type="number" min="0" max="999" step="1" inputmode="numeric">
-            </label>
-          </div>
-          <div id="modColorSwatches" class="modifier-color-swatches" role="group" aria-label="身体颜色"></div>
-          <p class="setting-help" id="modAppearanceHelp">外观修改会安装 ParaLab 的 54 字节外观重建补丁到当前存档的模拟器 Flash；不会修改原始 ROM 文件。首次应用前会创建备份。</p>
-          <p class="setting-help">嘴巴属于角色精灵本身，存档没有独立的嘴巴字段；外观由角色、眼睛、颜色、阶段和年龄修改。最接近“基因”的字段是下方“星球等级、基因（Cell）与生态区域”中的 field DNA/Cell 列表。修改角色会同步更新角色自己的 Tama File。</p>
-        </details>
-        <details class="modifier-details" id="modSignBox" hidden>
-          <summary>星座血统 · V9</summary>
-          <div class="modifier-grid">
-            <label class="modifier-field" for="modSign">当前星座血统（q+0xFC4）
-              <select id="modSign"></select>
-            </label>
-          </div>
-          <div class="inline-actions">
-            <button id="btnModSignSync" class="secondary small" type="button">身体与血统一键同步</button>
-          </div>
-          <p class="setting-help" id="modSignHelp">星座血统 0 为无，1–12 对应白羊到双鱼。血统只决定星座 Kid/Young/Adult 成长路线，不会改写原版眼睛基因或身体颜色基因。</p>
-          <p class="setting-help" id="modSignNext">正在读取星座血统…</p>
-          <p class="setting-help">限制：V9 的星座 Kid/Young/Adult 固定立绘已经画出该星座的眼睛与配色，因此原版眼睛/颜色基因即使被遗传，也不会改变这些星座立绘的外观；非星座血统的原版角色仍按原版外观显示。</p>
-        </details>
-        <details class="modifier-details" id="modGrowthBox" hidden>
-          <summary>成长预测 · V9 固件规则</summary>
-          <div class="modifier-pet" id="modGrowthCurrent">正在读取成长条件…</div>
-          <p class="modifier-growth-next" id="modGrowthNext">正在预测下一阶段…</p>
-          <p class="setting-help" id="modGrowthInputs"></p>
-          <div id="modGrowthWarnings"></div>
-          <p class="setting-help" id="modGrowthTiming"></p>
-          <p class="setting-help">预测只读取本地存档与 ROM 中的 V9 查表，不修改游戏。V9 的实际成长由固件事件触发；本工具不预测需要等待多久，也不把尚未经过自然成长实测的计时解释成小时数。</p>
-        </details>
-        <details class="modifier-details" open>
-          <summary>饱腹、幸福与健康</summary>
-          <div class="modifier-grid">
-            <label class="modifier-field" for="modHunger">饱腹度（0–6）
-              <input id="modHunger" type="number" min="0" max="6" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modHappy">幸福度（0–20）
-              <input id="modHappy" type="number" min="0" max="20" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modCleanliness">清洁度（0–3）
-              <input id="modCleanliness" type="number" min="0" max="3" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modFuel">燃料（0–60）
-              <input id="modFuel" type="number" min="0" max="60" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modMistakes">失误次数（0–255）
-              <input id="modMistakes" type="number" min="0" max="255" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modMeals">喂食次数（0–99）
-              <input id="modMeals" type="number" min="0" max="99" step="1" inputmode="numeric">
-            </label>
-            <label class="modifier-field" for="modHappyCount">照顾次数（0–99）
-              <input id="modHappyCount" type="number" min="0" max="99" step="1" inputmode="numeric">
-            </label>
-          </div>
-          <div class="inline-actions modifier-checks">
-            <label class="modifier-check"><input id="modSick" type="checkbox"> 生病</label>
-            <label class="modifier-check"><input id="modVitamin" type="checkbox"> 已服用维生素</label>
-            <label class="modifier-check"><input id="modClearPoop" type="checkbox"> 清除便便计数和事件</label>
-            <button id="btnModCareFill" class="secondary small" type="button">填入满饱腹/幸福/健康</button>
-          </div>
-          <p class="setting-help">“填入”只会改动表单，点击底部“应用高级修改”后才真正写入。写出时会同时清理对应生病计时器和便便事件。</p>
-        </details>
-        <details class="modifier-details">
-          <summary>星球等级、基因（Cell）与生态区域</summary>
-          <div class="modifier-grid">
+        <section class="settings-panel" data-settings-panel="pet" id="settingsPanelPet">
+          <section class="settings-section">
+            <h3>宠物状态</h3>
+            <p class="setting-help">这些字段来自已验证的 ParaLab 存档布局。每次写入前会自动保存并创建“修改前备份”；金币、道具和时间快捷操作在表单有未应用修改时暂时禁用。</p>
+            <div class="modifier-pet" id="modPet">—</div>
+          </section>
+          <section class="settings-section">
+            <h3>饱腹、幸福与健康</h3>
+            <div class="modifier-grid">
+              <label class="modifier-field" for="modHunger">饱腹度（0–6）
+                <input id="modHunger" type="number" min="0" max="6" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modHappy">幸福度（0–20）
+                <input id="modHappy" type="number" min="0" max="20" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modCleanliness">清洁度（0–3）
+                <input id="modCleanliness" type="number" min="0" max="3" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modFuel">燃料（0–60）
+                <input id="modFuel" type="number" min="0" max="60" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modMistakes">失误次数（0–255）
+                <input id="modMistakes" type="number" min="0" max="255" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modMeals">喂食次数（0–99）
+                <input id="modMeals" type="number" min="0" max="99" step="1" inputmode="numeric">
+              </label>
+              <label class="modifier-field" for="modHappyCount">照顾次数（0–99）
+                <input id="modHappyCount" type="number" min="0" max="99" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <div class="inline-actions modifier-checks">
+              <label class="modifier-check"><input id="modSick" type="checkbox"> 生病</label>
+              <label class="modifier-check"><input id="modVitamin" type="checkbox"> 已服用维生素</label>
+              <label class="modifier-check"><input id="modClearPoop" type="checkbox"> 清除便便计数和事件</label>
+              <button id="btnModCareFill" class="secondary small" type="button">填入满饱腹/幸福/健康</button>
+            </div>
+            <p class="setting-help">“填入”只会改动表单，点击底部“应用高级修改”后才真正写入。写出时会同时清理对应生病计时器和便便事件。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="look" id="settingsPanelLook">
+          <section class="settings-section">
+            <h3>角色外观</h3>
+            <div class="modifier-preview-pair">
+              <figure class="modifier-preview-card">
+                <canvas id="modPreviewBefore" width="128" height="128"></canvas>
+                <figcaption id="modPreviewBeforeLabel">修改前</figcaption>
+              </figure>
+              <figure class="modifier-preview-card">
+                <canvas id="modPreviewAfter" width="128" height="128"></canvas>
+                <figcaption id="modPreviewAfterLabel">修改后</figcaption>
+              </figure>
+            </div>
+            <p class="setting-help" id="modPreviewStatus">正在从本地 ROM 生成预览…</p>
+            <p class="setting-help">预览优先从你本机 ROM 解码，完全离线、不上传，游戏素材也不会提交到代码仓库或缓存。</p>
+            <div class="modifier-grid">
+              <label class="modifier-field" for="modChar">角色（含阶段）
+                <select id="modChar"></select>
+              </label>
+              <label class="modifier-field" for="modEyes">眼睛（同阶段）
+                <select id="modEyes"></select>
+              </label>
+              <label class="modifier-field" for="modColor">身体颜色
+                <select id="modColor"></select>
+              </label>
+              <label class="modifier-field" for="modAge">年龄（天）
+                <input id="modAge" type="number" min="0" max="999" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <div id="modColorSwatches" class="modifier-color-swatches" role="group" aria-label="身体颜色"></div>
+            <p class="setting-help" id="modAppearanceHelp">外观修改会先验证外观重建代码；未知代码不会被打补丁，也不会阻止安全地改写其他字段。</p>
+            <p class="setting-help">嘴巴属于角色精灵本身，存档没有独立的嘴巴字段；外观由角色、眼睛、颜色、阶段和年龄修改。V9 星座形态使用 ROM 自带的固定立绘和配色。修改角色会同步更新角色自己的 Tama File。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="sign" id="settingsPanelSign">
+          <p class="setting-help" id="modSignFallback">未检测到 V9 星座血统结构；此类别仅适用于已确认的 V9 ROM。</p>
+          <section class="settings-section" id="modSignBox" hidden>
+            <h3>星座遗传 · V9</h3>
+            <div class="modifier-grid">
+              <label class="modifier-field" for="modSign">当前星座血统（q+0xFC4）
+                <select id="modSign"></select>
+              </label>
+            </div>
+            <div class="inline-actions">
+              <button id="btnModSignSync" class="secondary small" type="button">身体与血统一键同步</button>
+            </div>
+            <p class="setting-help" id="modSignHelp">星座血统 0 为无，1–12 对应白羊到双鱼。血统只决定星座 Kid/Young/Adult 成长路线，不会改写原版眼睛基因或身体颜色基因。</p>
+            <p class="setting-help" id="modSignNext">正在读取星座血统…</p>
+            <p class="setting-help">限制：V9 的星座 Kid/Young/Adult 固定立绘已经画出该星座的眼睛与配色，因此原版眼睛/颜色基因即使被遗传，也不会改变这些星座立绘的外观；非星座血统的原版角色仍按原版外观显示。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="world" id="settingsPanelWorld">
+          <section class="settings-section" id="habitatPanel" hidden>
+            <h3>原版宠物 · 地图实验</h3>
+            <p class="setting-help" id="habitatInfo"></p>
+            <p id="habitatCare" class="setting-help" hidden></p>
+            <div id="habitatChoices"></div>
+            <p class="setting-help">健康时，快乐达到 10 会出现花雨和流星，饱食达到 3 会引来鱼群和列车，清洁达到 2 会点亮极光。数值取自最近的游戏存档页。</p>
+            <p class="setting-help">热带区限定。保留原版养成和进化规则。通过存档可切回原进度。</p>
+          </section>
+          <section class="settings-section">
+            <h3>场景生态</h3>
+            <div id="modRegionThumbs" class="modifier-region-thumbs"></div>
+            <p class="setting-help" id="modRegionHelp">正在从本机 ROM 读取 11 个区域缩略图…</p>
             <label class="modifier-field" for="modField">当前区域
               <select id="modField"></select>
             </label>
-            <label class="modifier-field" for="modLevel">等级 / 星球等级（0–10）
-              <input id="modLevel" type="number" min="0" max="10" step="1" inputmode="numeric">
-            </label>
-          </div>
-          <p class="setting-help" id="modFieldHelp">正在读取当前区域…</p>
-          <div id="modCells" class="modifier-grid"></div>
-          <p class="setting-help" id="modCellsHelp">field DNA/Cell 列表决定宠物可用的区域/基因。原版 Tropical/Glacier ROM 只有 Tropical、Glacier、Forest 三个；Land、Water、Sky 六区域切换需要 ParaLab/Paramix 的六区域 ROM 合并补丁和其他来源固件。</p>
-          <p class="setting-help" id="modAreaProgressHelp">V9 新增区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数与生态成熟度可单独修改。前六个原版区域没有这套独立 bank。</p>
-          <div id="modAreaProgress"></div>
-          <div id="modPlanetBox" class="modifier-planets" hidden>
-            <label class="modifier-field" for="modPlanet">当前星球
-              <select id="modPlanet"></select>
-            </label>
-            <div class="modifier-checks">
-              <label class="modifier-check"><input id="modPlanetAccess0" type="checkbox"> Cosmic Planet</label>
-              <label class="modifier-check"><input id="modPlanetAccess1" type="checkbox"> New Tamagotchi Planet</label>
-              <label class="modifier-check"><input id="modPlanetAccess2" type="checkbox"> Tamagotchi Planet</label>
+            <p class="setting-help" id="modFieldHelp">正在读取当前区域…</p>
+            <p class="setting-help" id="modAreaProgressHelp">V9 新增区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数与生态成熟度可单独修改。前六个原版区域没有这套独立 bank。</p>
+            <div id="modAreaProgress"></div>
+            <div class="inline-actions">
+              <button type="button" class="secondary small" data-atlas>独立地图试玩 · 向导角色</button>
             </div>
-          </div>
-        </details>
-        <details class="modifier-details">
-          <summary>图鉴（Tama File）</summary>
-          <p class="setting-help" id="modBookHelp">图鉴名称来自你自己的 ROM；修改前的进度会保存在“修改前备份”中。</p>
-          <div class="inline-actions">
-            <button id="btnModBookAll" class="secondary small" type="button">全部解锁</button>
-            <button id="btnModBookLock" class="secondary small" type="button">全部锁定</button>
-            <button id="btnModBookViewedAll" class="secondary small" type="button">全部已查看</button>
-            <button id="btnModBookUnviewedAll" class="secondary small" type="button">全部未查看</button>
-          </div>
-          <div id="modBook" class="modifier-book"></div>
-        </details>
-        <details class="modifier-details">
-          <summary>任务与养成记录</summary>
-          <p class="setting-help" id="modMissionsHelp">任务的完成标记和计数器会同时修改；养成记录中的年龄、喂食/照顾次数和失误在“饱腹、幸福与健康”里修改。</p>
-          <div class="inline-actions">
-            <button id="btnModMissionsAll" class="secondary small" type="button">全部完成</button>
-            <button id="btnModMissionsReset" class="secondary small" type="button">全部重置</button>
-          </div>
-          <div id="modMissions" class="modifier-check-grid"></div>
-        </details>
-        <p class="setting-help">商店解锁、六生态区域切换属于 ROM 级修改，原版存档没有经过验证的商店/价格字段；本修改器不会猜测写入。持续“无限金币”和“自动照顾”在最新 Paramix/ParaLab 中也属于设备菜单固件 hook，不是存档字段；本页提供“最大金币”和表单式状态恢复，不安装该设备菜单代码。</p>
-        <p class="setting-help">当前页只修改存档和外观重建代码覆盖层；原始 ROM 文件和旧存档由“修改前备份”保留。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="dna" id="settingsPanelDna">
+          <section class="settings-section">
+            <h3>Field DNA / Cell</h3>
+            <div class="modifier-grid">
+              <label class="modifier-field" for="modLevel">等级 / 星球等级（0–10）
+                <input id="modLevel" type="number" min="0" max="10" step="1" inputmode="numeric">
+              </label>
+            </div>
+            <div id="modCells" class="modifier-grid"></div>
+            <p class="setting-help" id="modCellsHelp">field DNA/Cell 列表决定宠物可用的区域/基因。原版 Tropical/Glacier ROM 只有 Tropical、Glacier、Forest 三个；Land、Water、Sky 六区域切换需要经过验证的六区域结构。</p>
+            <div id="modPlanetBox" class="modifier-planets" hidden>
+              <label class="modifier-field" for="modPlanet">当前星球
+                <select id="modPlanet"></select>
+              </label>
+              <div class="modifier-checks">
+                <label class="modifier-check"><input id="modPlanetAccess0" type="checkbox"> Cosmic Planet</label>
+                <label class="modifier-check"><input id="modPlanetAccess1" type="checkbox"> New Tamagotchi Planet</label>
+                <label class="modifier-check"><input id="modPlanetAccess2" type="checkbox"> Tamagotchi Planet</label>
+              </div>
+            </div>
+            <p class="setting-help">V9 提供 11 个独立区域 ID，每项是数量而不是互斥开关，总数上限为 11。这里只改当前 Tama 的 field DNA/Cell，不会改动图鉴登记位。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="book" id="settingsPanelBook">
+          <section class="settings-section">
+            <h3>图鉴收集（Tama File）</h3>
+            <p class="setting-help" id="modBookHelp">图鉴名称来自你自己的 ROM；修改前的进度会保存在“修改前备份”中。</p>
+            <div class="inline-actions">
+              <button id="btnModBookAll" class="secondary small" type="button">全部解锁</button>
+              <button id="btnModBookLock" class="secondary small" type="button">全部锁定</button>
+              <button id="btnModBookViewedAll" class="secondary small" type="button">全部已查看</button>
+              <button id="btnModBookUnviewedAll" class="secondary small" type="button">全部未查看</button>
+            </div>
+            <div id="modBook" class="modifier-book"></div>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="economy" id="settingsPanelEconomy">
+          <section class="settings-section">
+            <h3>金币（Tamapoints）</h3>
+            <div class="modifier-line"><span>当前金币</span><strong id="modPoints">—</strong></div>
+            <div class="modifier-inline">
+              <label class="modifier-field" for="modPointsInput">设置为
+                <input id="modPointsInput" type="number" min="0" max="99999" step="1" inputmode="numeric">
+              </label>
+              <button id="btnModPointsApply" class="primary small" type="button">应用金币</button>
+              <button id="btnModPointsMax" class="secondary small" type="button">设为 99,999</button>
+            </div>
+          </section>
+          <section class="settings-section">
+            <h3>道具</h3>
+            <div class="modifier-line"><span>背包已有</span><strong id="modItemSummary">—</strong></div>
+            <label class="modifier-field" for="modItemSelect">选择道具
+              <select id="modItemSelect"></select>
+            </label>
+            <div class="modifier-inline">
+              <label class="modifier-field" for="modItemCountInput">数量
+                <input id="modItemCountInput" type="number" min="0" max="15" step="1" inputmode="numeric">
+              </label>
+              <button id="btnModItemApply" class="primary small" type="button">应用该项</button>
+            </div>
+            <div class="inline-actions">
+              <button id="btnModFillItems" class="secondary small" type="button">全部现有道具补满（15）</button>
+              <button id="btnModAddMissing" class="secondary small" type="button">添加全部缺失普通道具</button>
+            </div>
+            <p class="setting-help" id="modCatalogHelp">道具名称从你自己的 ROM 扫描得到，不随网站发布；添加缺失道具会跳过游戏的固定道具。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="growth" id="settingsPanelGrowth">
+          <p class="setting-help" id="modGrowthFallback">未检测到 V9 成长表；成长预测仅适用于已确认的 V9 ROM。</p>
+          <section class="settings-section" id="modGrowthBox" hidden>
+            <h3>成长进化 · V9 固件规则</h3>
+            <div class="modifier-pet" id="modGrowthCurrent">正在读取成长条件…</div>
+            <p class="modifier-growth-next" id="modGrowthNext">正在预测下一阶段…</p>
+            <p class="setting-help" id="modGrowthInputs"></p>
+            <div id="modGrowthWarnings"></div>
+            <p class="setting-help" id="modGrowthTiming"></p>
+            <p class="setting-help">预测只读取本地存档与 ROM 中的 V9 查表，不修改游戏。V9 的实际成长由固件事件触发；本工具不预测需要等待多久，也不把尚未经过自然成长实测的计时解释成小时数。</p>
+          </section>
+          <section class="settings-section">
+            <h3>任务与养成记录</h3>
+            <p class="setting-help" id="modMissionsHelp">任务的完成标记和计数器会同时修改；养成记录中的年龄、喂食/照顾次数和失误在“宠物状态”里修改。</p>
+            <div class="inline-actions">
+              <button id="btnModMissionsAll" class="secondary small" type="button">全部完成</button>
+              <button id="btnModMissionsReset" class="secondary small" type="button">全部重置</button>
+            </div>
+            <div id="modMissions" class="modifier-check-grid"></div>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="backup" id="settingsPanelBackup">
+          <section class="settings-section">
+            <h3>存档备份与恢复</h3>
+            <p class="setting-help">每次通过修改器写入前，都会自动创建“修改前备份”；只有 CRC 校验通过才写入，V9 专属字段仅对检测通过的 V9 存档开放。未知结构不会被猜测写入。</p>
+            <div class="inline-actions">
+              <button id="btnBackupOpenSaves" class="primary small" type="button">打开存档管理 / 恢复</button>
+              <button id="btnBackupCreate" class="secondary small" type="button">立即创建备份</button>
+              <button id="btnBackupExport" class="secondary small" type="button">导出当前存档</button>
+            </div>
+            <p class="setting-help" id="modBackupHelp">正在读取当前存档版本…</p>
+            <p class="setting-help">恢复方法：打开存档管理，在“修改前备份”中找到对应时间点，点击“读取”。恢复本身不会覆盖当前进度之外的其他备份；需要保留当前状态时请先“立即创建备份”。</p>
+          </section>
+        </section>
+
+        <section class="settings-panel" data-settings-panel="advanced" id="settingsPanelAdvanced">
+          <section class="settings-section">
+            <h3>操作、画质与性能</h3>
+            <label class="switch-row" for="touchToggle">
+              <span><strong>屏幕触控</strong>
+                <small>识别到三、四行菜单时点选进入。两行菜单请用 B 确认第二项。其他画面点上、下移动，中间确认。左滑 A，右滑 C，双指缩放。放大后拖动平移。</small>
+              </span>
+              <input id="touchToggle" type="checkbox" checked>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <section class="settings-subsection">
+              <h3 id="qualityLabel">画质增强</h3>
+              <div class="segmented" role="group" aria-labelledby="qualityLabel">
+                <button type="button" data-quality="1">原画</button>
+                <button type="button" data-quality="2">2×</button>
+                <button type="button" data-quality="4">4×</button>
+                <button type="button" data-quality="6">6×</button>
+              </div>
+              <p class="setting-help">xBRZ 平滑像素边缘。建议先试 4×，卡顿时可切回原画。</p>
+            </section>
+            <section class="settings-subsection">
+              <h3>速度与暂停</h3>
+              <div class="segmented" id="speedButtons" role="group" aria-label="游戏速度">
+                <button type="button" data-speed="0.5">0.5×</button>
+                <button type="button" data-speed="1">1×</button>
+                <button type="button" data-speed="2">2×</button>
+                <button type="button" data-speed="4">4×</button>
+              </div>
+              <div class="inline-actions">
+                <button id="btnPause" class="secondary small" type="button">暂停</button>
+                <button id="btnZoomReset" class="secondary small" type="button">重置屏幕缩放</button>
+              </div>
+              <p class="setting-help">游戏速度会同时推进模拟器周期和 RTC，加速时蜂鸣器仍保持正常音高。实际可达速度受设备性能限制，本机诊断显示约 4 秒滚动平均值。</p>
+            </section>
+          </section>
+          <section class="settings-section">
+            <h3>声音</h3>
+            <label class="switch-row" for="soundToggle">
+              <span>
+                <strong>开启蜂鸣器声音</strong>
+                <small>Capybara 核心的 PWM 音频，实时合成</small>
+              </span>
+              <input id="soundToggle" type="checkbox" checked>
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+            <label class="slider-row" for="volumeRange">
+              <span>音量</span>
+              <input id="volumeRange" type="range" min="0" max="100" step="1" value="65">
+              <output id="volumeValue">65</output>
+            </label>
+          </section>
+          <section class="settings-section">
+            <h3>时间跳跃与实验字段</h3>
+            <p class="setting-help">相当于让游戏离线一段时间后恢复：推进 RTC 并触发游戏的离线补偿。会按时间改变宠物状态和游戏事件，不能保证可以撤销；需要回退时请使用自动创建的备份存档。</p>
+            <div class="inline-actions">
+              <button class="secondary small" type="button" data-skip-seconds="3600">+1 小时</button>
+              <button class="secondary small" type="button" data-skip-seconds="21600">+6 小时</button>
+              <button class="secondary small" type="button" data-skip-seconds="86400">+1 天</button>
+              <button class="secondary small" type="button" data-skip-seconds="604800">+7 天</button>
+            </div>
+            <p class="setting-help">商店解锁、六生态区域切换属于 ROM 级修改，原版存档没有经过验证的商店/价格字段；本修改器不会猜测写入。持续“无限金币”和“自动照顾”在最新 Paramix/ParaLab 中也属于设备菜单固件 hook，不是存档字段；本页提供“最大金币”和表单式状态恢复，不安装该设备菜单代码。</p>
+            <p class="setting-help">当前页只修改存档和经过验证的外观重建代码覆盖层；原始 ROM 文件和旧存档由“修改前备份”保留。</p>
+          </section>
+          <section class="settings-section">
+            <h3>本机诊断</h3>
+            <div class="diagnostics" id="diagnostics">
+              <div><span>实测速度（滚动）</span><strong id="diagSpeed">—</strong></div>
+              <div><span>累计模拟时间</span><strong id="diagGuest">—</strong></div>
+              <div><span>累计指令</span><strong id="diagInstr">—</strong></div>
+              <div><span>等待跳过</span><strong id="diagWaits">—</strong></div>
+              <div><span>当前 PC</span><strong id="diagPc">—</strong></div>
+              <div><span>错误</span><strong id="diagError">—</strong></div>
+              <div><span>音频</span><strong id="diagAudio">—</strong></div>
+              <div><span>安全上下文</span><strong id="diagContext">—</strong></div>
+            </div>
+            <p class="setting-help">速度以原机 96 MHz 为 1×。这里的数字只用于调试，不代表游戏成就。</p>
+          </section>
+          <section class="settings-section">
+            <h3>ROM 与安装</h3>
+            <div class="rom-info">
+              <div><span>当前 ROM</span><strong id="settingRomName">—</strong></div>
+              <div><span>来源</span><strong id="settingRomSource">—</strong></div>
+              <div><span>大小</span><strong id="settingRomSize">—</strong></div>
+            </div>
+            <div class="inline-actions">
+              <button id="btnReplaceRom" class="secondary small" type="button">导入其他 ROM</button>
+              <button id="btnInstall" class="secondary small" type="button" hidden>安装到主屏幕</button>
+            </div>
+            <p class="setting-help" id="installHelp">iPhone Safari：点击分享按钮，然后选择“添加到主屏幕”。添加到主屏幕后可以全屏、离线使用。</p>
+          </section>
+          <section class="settings-section about-section">
+            <h3>关于</h3>
+            <p class="setting-help">ggpt 是一个非官方粉丝项目，与 Bandai 无关。模拟器核心来自 <a href="https://github.com/infinition/capybara" target="_blank" rel="noopener">Capybara</a>（GPL-3.0）；存档修改器的字段布局、CRC、角色/道具目录扫描、Tama File/任务模型和外观重建补丁参考 TamaParadiseModifier、<a href="https://github.com/x43x61x69/ParaLab" target="_blank" rel="noopener">ParaLab</a> 与 <a href="https://github.com/mameise/Paramix-Studio" target="_blank" rel="noopener">Paramix Studio</a>（GPL-3.0-or-later）。本页面不包含 ROM、存档或设备密钥。</p>
+            <p class="setting-help">角色预览与场景缩略图在你本机的浏览器中从 ROM 解码，默认不上传；游戏素材不随仓库发布或进入 Service Worker 缓存。</p>
+            <p class="setting-help"><a href="./MODIFIER.md" target="_blank" rel="noopener">修改器实现与限制</a> · <a href="./V9-ADAPTER.md" target="_blank" rel="noopener">V9 适配报告</a> · <a href="./analysis/Paramix-Studio.md" target="_blank" rel="noopener">Paramix 分析</a> · <a href="./analysis/ParaLab.md" target="_blank" rel="noopener">ParaLab 分析</a> · <a href="https://github.com/syoukyokuto/ggpt" target="_blank" rel="noopener">源代码仓库</a> · <a href="./THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">许可与第三方声明</a> · <a href="./LICENSE" target="_blank" rel="noopener">GPL-3.0</a></p>
+          </section>
+        </section>
+      </div>
+
+      <div class="modifier-apply-dock">
+        <p id="modAdvancedDirtyHint" class="modifier-dirty-hint" hidden>高级表单有未应用的修改。请应用或点击“放弃修改”。</p>
         <div class="inline-actions modifier-apply-actions">
           <button id="btnModAdvancedApply" class="primary" type="button">应用高级修改</button>
           <button id="btnModAdvancedReset" class="secondary" type="button">放弃修改</button>
         </div>
-      </section>
+        <p class="setting-help">应用前会先保存当前进度并自动创建“修改前备份”，写入后重新读取并重载游戏。金币、道具和时间快捷操作在当前表单有未应用修改时暂时禁用。</p>
+      </div>
       <div id="modifierError" class="form-error" role="alert" hidden></div>
-      <p class="modal-footnote">修改器只修改本机当前存档；写入后游戏会按修改后的存档重新载入。每次应用前会自动生成一个“修改前备份”存档。</p>
-    
-
-      <section class="settings-section">
-        <h3>本机诊断</h3>
-        <div class="diagnostics" id="diagnostics">
-          <div><span>实测速度（滚动）</span><strong id="diagSpeed">—</strong></div>
-          <div><span>累计模拟时间</span><strong id="diagGuest">—</strong></div>
-          <div><span>累计指令</span><strong id="diagInstr">—</strong></div>
-          <div><span>等待跳过</span><strong id="diagWaits">—</strong></div>
-          <div><span>当前 PC</span><strong id="diagPc">—</strong></div>
-          <div><span>错误</span><strong id="diagError">—</strong></div>
-          <div><span>音频</span><strong id="diagAudio">—</strong></div>
-          <div><span>安全上下文</span><strong id="diagContext">—</strong></div>
-        </div>
-        <p class="setting-help">速度以原机 96 MHz 为 1×。这里的数字只用于调试，不代表游戏成就。</p>
-      </section>
-      <section class="settings-section">
-        <h3>ROM 与安装</h3>
-        <div class="rom-info">
-          <div><span>当前 ROM</span><strong id="settingRomName">—</strong></div>
-          <div><span>来源</span><strong id="settingRomSource">—</strong></div>
-          <div><span>大小</span><strong id="settingRomSize">—</strong></div>
-        </div>
-        <div class="inline-actions">
-          <button id="btnReplaceRom" class="secondary small" type="button">导入其他 ROM</button>
-          <button id="btnInstall" class="secondary small" type="button" hidden>安装到主屏幕</button>
-        </div>
-        <p class="setting-help" id="installHelp">iPhone Safari：点击分享按钮，然后选择“添加到主屏幕”。添加到主屏幕后可以全屏、离线使用。</p>
-      </section>
-      <section class="settings-section about-section">
-        <h3>关于</h3>
-        <p class="setting-help">ggpt 是一个非官方粉丝项目，与 Bandai 无关。模拟器核心来自 <a href="https://github.com/infinition/capybara" target="_blank" rel="noopener">Capybara</a>（GPL-3.0）；存档修改器的字段布局、CRC、角色/道具目录扫描、Tama File/任务模型和外观重建补丁参考 TamaParadiseModifier、<a href="https://github.com/x43x61x69/ParaLab" target="_blank" rel="noopener">ParaLab</a> 与 <a href="https://github.com/mameise/Paramix-Studio" target="_blank" rel="noopener">Paramix Studio</a>（GPL-3.0-or-later）。本页面不包含 ROM、存档或设备密钥。</p>
-        <p class="setting-help">角色外观预览图在联网时从 <a href="https://iceomort.github.io/tamaparageneratorv2/" target="_blank" rel="noopener">TamaParaGenerator v2</a> 加载（游戏图片版权属 Bandai），不存储在本仓库或离线缓存。</p>
-        <p class="setting-help"><a href="./MODIFIER.md" target="_blank" rel="noopener">修改器实现与限制</a> · <a href="./analysis/Paramix-Studio.md" target="_blank" rel="noopener">Paramix 分析</a> · <a href="./analysis/ParaLab.md" target="_blank" rel="noopener">ParaLab 分析</a> · <a href="https://github.com/syoukyokuto/ggpt" target="_blank" rel="noopener">源代码仓库</a> · <a href="./THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">许可与第三方声明</a> · <a href="./LICENSE" target="_blank" rel="noopener">GPL-3.0</a></p>
-      </section>
+      <p class="modal-footnote">修改器只修改本机当前存档；原始 ROM 文件和旧存档由“修改前备份”保留。</p>
     </div>
   </dialog>
 

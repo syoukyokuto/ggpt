@@ -14,6 +14,7 @@ import {
   detectModFeatures,
 } from './modifier.js';
 import { predictV9GrowthFromImage } from './growth.js';
+import { openRomArt, rgb565ToRgb } from './romart.js';
 
 const CLOCK = 96_000_000;
 const wasmReady = init();
@@ -41,6 +42,7 @@ let immediatePending = false;
 let statsHistory = [];
 let catalogCache = null;
 let characterCache = null;
+let artContext = null;
 const channel = new MessageChannel();
 channel.port1.onmessage = (event) => {
   if (event.data !== loopGeneration || !immediatePending) return;
@@ -255,6 +257,66 @@ function readFullFlash() {
   const flash = machine.read_flash(0, 0x1000000);
   if (!flash || flash.length !== 0x1000000) throw new Error('无法读取完整 ROM 镜像');
   return flash;
+}
+
+function getRomArt() {
+  if (!artContext) artContext = openRomArt(readFullFlash());
+  return artContext;
+}
+
+function viewForArt(view) {
+  return {
+    kind: view.kind,
+    width: view.width,
+    height: view.height,
+    rgba: view.rgba,
+    fallback: !!view.fallback,
+    fixedPalette: !!view.fixedPalette,
+    effectiveEyesId: view.effectiveEyesId,
+    color: view.color,
+  };
+}
+
+// The eleven-entry DNA region picture table added at flash 0x103000.  Fields
+// 0..5 use the native icons, fields 6..10 use existing ROM sprites.  Field 8
+// points at a full 512x256 Starry Forest scene rather than a 16x16 icon.
+const REGION_SPRITES = [
+  1184, 1185, 1180, 1165, 1166, 1167, 1183, 1189, 1158, 1185, 1171,
+];
+
+function regionThumbnailViews() {
+  const image = readFullFlash();
+  if (image.length < 0x103016) throw new Error('当前 ROM 没有 V9 区域图标表');
+  const view = new DataView(image.buffer, image.byteOffset, image.length);
+  const ids = Array.from({ length: 11 }, (_, index) => view.getUint16(0x103000 + index * 2, true));
+  if (ids.join(',') !== REGION_SPRITES.join(',')) {
+    throw new Error('当前 ROM 的区域图标表与已验证的 V9 布局不一致');
+  }
+  const art = getRomArt();
+  return ids.map((sprite, id) => {
+    const cell = art.decodeSpriteCell(sprite, 0);
+    const palette = Array.from(cell.palette565, (word) => rgb565ToRgb(word));
+    const rgba = new Uint8ClampedArray(cell.w * cell.h * 4);
+    for (let index = 0; index < cell.indices.length; index++) {
+      const paletteIndex = cell.indices[index];
+      if (cell.transparentIndex >= 0 && paletteIndex === cell.transparentIndex) continue;
+      const rgb = palette[paletteIndex];
+      if (!rgb) continue;
+      const at = index * 4;
+      rgba[at] = rgb[0];
+      rgba[at + 1] = rgb[1];
+      rgba[at + 2] = rgb[2];
+      rgba[at + 3] = 255;
+    }
+    return {
+      id,
+      sprite,
+      kind: sprite === 1158 ? 'scene' : 'icon',
+      width: cell.w,
+      height: cell.h,
+      rgba,
+    };
+  });
 }
 
 function getItemCatalog(edition, family, flash = null) {
@@ -595,6 +657,7 @@ self.onmessage = async (event) => {
         landscapeEnabled = landscapeSupported && msg.landscape === true;
         catalogCache = null;
         characterCache = null;
+        artContext = null;
         speed = Number(msg.speed) || 1;
         paused = false;
         active = true;
@@ -669,7 +732,10 @@ self.onmessage = async (event) => {
           const six = image.length >= 0x10F004 && (
             (image[0x10F000] | (image[0x10F001] << 8) | (image[0x10F002] << 16) | (image[0x10F003] << 24)) >>> 0
           ) === 0x31584953;
-          post({ type: 'six-info', id, ok: true, six });
+          const context = readSaveContext();
+          const characters = getCharacterCatalog(context.edition, image);
+          const features = detectModFeatures(image, characters, context.family);
+          post({ type: 'six-info', id, ok: true, six, v9: !!features.v9 });
         } catch (error) {
           post({ type: 'six-info', id, ok: false, error: error && error.message ? error.message : String(error) });
         }
@@ -702,6 +768,45 @@ self.onmessage = async (event) => {
         }
         break;
       }
+      case 'art-views': {
+        const id = msg.id;
+        try {
+          const requests = Array.isArray(msg.requests) ? msg.requests : [];
+          if (!requests.length || requests.length > 256) throw new Error('本地预览批量大小不正确');
+          const art = getRomArt();
+          const views = requests.map((request) => {
+            const view = art.characterView(
+              request.bodyId,
+              request.eyesId ?? request.bodyId,
+              request.color ?? 31,
+              request.forceNative ? { forceNative: true } : {},
+            );
+            return viewForArt(view);
+          });
+          post({ type: 'modifier', id, ok: true, info: { views } });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-colors': {
+        const id = msg.id;
+        try {
+          post({ type: 'modifier', id, ok: true, info: { palettes: getRomArt().colorPalettes() } });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-regions': {
+        const id = msg.id;
+        try {
+          post({ type: 'modifier', id, ok: true, info: { regions: regionThumbnailViews() } });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
       case 'shutdown': {
         active = false;
         dialHold = { left: 0, right: 0 };
@@ -713,6 +818,7 @@ self.onmessage = async (event) => {
         packageBytes = null;
         catalogCache = null;
         characterCache = null;
+        artContext = null;
         break;
       }
       default:

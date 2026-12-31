@@ -433,6 +433,21 @@ dialog.small-modal { width: min(92vw, 430px); }
 .save-empty { padding: 22px; border-radius: 15px; border: 1px dashed var(--line); color: var(--muted); font-size: 12px; text-align: center; }
 
 .settings-body { display: flex; flex-direction: column; gap: 16px; }
+.settings-tabs { flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; padding: 2px 0; }
+.settings-tab { min-width: 0; min-height: 40px; padding: 7px 4px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; line-height: 1.25; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.settings-tab:hover { color: var(--ink); background: rgba(255,255,255,.09); }
+.settings-tab.selected { color: #081219; background: linear-gradient(135deg, var(--cyan), #d9f6fc); border-color: transparent; box-shadow: 0 5px 14px rgba(56, 176, 214, .2); }
+.settings-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.settings-toolbar .modifier-status { flex: 1 1 auto; margin: 0; min-width: 0; }
+.settings-toolbar > button { flex: 0 0 auto; }
+.settings-panel { display: flex; flex-direction: column; gap: 14px; }
+.settings-panel > .settings-section { margin: 0; }
+.settings-subsection { margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line); }
+.settings-subsection > h3 { margin: 0 0 10px; font-size: 13px; }
+.modifier-apply-dock { flex: 0 0 auto; position: sticky; bottom: -1px; z-index: 3; display: flex; flex-direction: column; gap: 4px; padding: 12px 13px; border-radius: 16px; border: 1px solid rgba(117, 240, 186, .2); background: linear-gradient(160deg, rgba(10, 32, 45, .98), rgba(4, 15, 24, .99)); box-shadow: 0 -12px 26px rgba(2, 8, 13, .35); }
+.modifier-apply-dock .modifier-dirty-hint { margin: 0 0 6px; }
+.modifier-apply-dock .modifier-apply-actions { margin-top: 0; }
+.modifier-apply-dock > .setting-help { margin-top: 4px; }
 .settings-section { padding: 16px; border-radius: 18px; background: rgba(255,255,255,.035); border: 1px solid var(--line); }
 .settings-section h3 { margin: 0 0 13px; font-size: 14px; letter-spacing: .01em; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; }
@@ -517,6 +532,13 @@ dialog.small-modal { width: min(92vw, 430px); }
 .modifier-check-grid { margin-top: 12px; max-height: 360px; overflow: auto; padding-right: 4px; }
 .modifier-planets { margin-top: 13px; display: flex; flex-direction: column; gap: 10px; }
 #modAreaProgress { display: grid; gap: 8px; margin-top: 12px; }
+.modifier-region-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 0 0 12px; }
+.modifier-region-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; border-radius: 12px; border: 1px solid rgba(255,255,255,.08); background: rgba(3, 6, 27, .3); color: var(--muted); font: inherit; font-size: 10px; line-height: 1.3; cursor: pointer; touch-action: manipulation; }
+.modifier-region-card:hover { border-color: rgba(109, 226, 255, .45); color: var(--ink); }
+.modifier-region-card.selected { border-color: var(--cyan); background: rgba(27, 121, 153, .22); color: #dffaff; box-shadow: 0 0 0 2px rgba(109, 226, 255, .12); }
+.modifier-region-card:disabled { opacity: .45; cursor: not-allowed; }
+.modifier-region-card canvas { display: block; width: 100%; height: 58px; object-fit: contain; image-rendering: pixelated; border-radius: 8px; background: radial-gradient(circle at 50% 35%, rgba(34, 116, 150, .3), rgba(3, 6, 27, .38)); }
+.modifier-region-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modifier-area-row { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr); align-items: center; gap: 10px; padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(255,255,255,.06); background: rgba(3, 6, 27, .25); }
 .modifier-area-name { font-size: 12px; color: var(--ink); font-weight: 600; }
 .modifier-area-note { grid-column: 2 / -1; font-size: 11px; color: var(--muted-2); }

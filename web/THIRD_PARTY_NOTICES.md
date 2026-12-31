@@ -59,26 +59,24 @@ The H717 port and wrapper add:
 - Version: 1.7.8, commit `8f7c6a61a9eedf2d5f9b7ceba197385dd153255f`
 - License: GPL-3.0-or-later
 - Used for: save-page character/Tama File page scanning (the TAMA_ANY pass),
-  and as the source of the device-menu analysis. The web modifier ports only
-  the verified save fields and the standalone appearance rebuild patch; it does
-  not install the Paramix device menu, its AUTO CARE care-tick hook, its
+  the source of the device-menu analysis, and as a reference for ParamixCore's
+  sprite/pack decoding behaviour used by `web/romart.js`. The web modifier ports
+  only the verified save fields and the standalone appearance rebuild patch; it
+  does not install the Paramix device menu, its AUTO CARE care-tick hook, its
   POINTS NEVER DROP runtime patch, or its six-field/shop ROM patches.
 
-## TamaParaGenerator v2 (online character previews)
+## TamaParaGenerator v2 (reference only)
 
 - Source: <https://github.com/iceomort/tamaparageneratorv2>
-- Live site used for the preview assets:
-  <https://iceomort.github.io/tamaparageneratorv2/>
 - Version analyzed: commit `11275185c905edd9b8ce1cb6449f50434329b10f`
-- The preview feature loads character body/eyes/mouth sprites, palette index
-  maps, per-character palettes, eye/mouth offsets and colour palette data from
-  that public fan site at runtime.  Those character images are Bandai game
-  assets and are **not** distributed in this repository or cached by this
-  PWA's Service Worker.  The fan project has no separate license file in its
-  repository; its character data/field mappings are credited there to the
-  Tamagotchi Paradise wiki.  Rights to the character art remain with Bandai.
-- The preview requires network access.  Editing, game execution and backups
-  continue to work when the preview source is unavailable.
+- Earlier ggpt releases loaded character preview images from this fan site.
+  It is no longer a runtime dependency: current previews are decoded locally
+  from the user's ROM by `web/romart.js`.
+- It remains credited as a comparison reference for native body/eyes/mouth
+  composition, eye/mouth offsets and palette behaviour. No image or data is
+  fetched from the site, and no character art is distributed in this repository
+  or cached by the PWA. The fan project has no separate license file in its
+  repository; rights to the character art remain with Bandai.
 
 ## Other references credited by TamaParadiseModifier
 
@@ -98,9 +96,9 @@ their source is not vendored here.
 
 ## Item names and game data
 
-Item and character names shown in the local modifier are scanned at runtime from
-the user's own ROM. Character preview pictures are fetched at runtime from the
-public TamaParaGenerator v2 fan site, not stored in this repository. The web app
+Item and character names, character previews, palettes and region thumbnails
+shown in the local modifier are decoded at runtime from the user's own ROM.
+They are not stored in this repository or Service Worker cache. The web app
 contains no game ROM, save data, firmware, or device key.
 
 ## xBRZ

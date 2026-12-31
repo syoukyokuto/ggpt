@@ -21,8 +21,9 @@ function worker() {
 
 function install() {
   if (document.getElementById('sixFieldSection')) return true;
-  const body = document.querySelector('#settingsDialog .settings-body');
-  if (!body) return false;
+  const host = document.querySelector('#settingsPanelWorld') ||
+    document.querySelector('#settingsDialog .settings-body');
+  if (!host) return false;
   const section = document.createElement('section');
   section.className = 'settings-section';
   section.id = 'sixFieldSection';
@@ -37,7 +38,7 @@ function install() {
     </div>
     <p class="setting-help">检测到六区域 H717。它只切换游戏当前区域字段，不修改当前 Tama 角色或 Tama File；下一次孵化/进化会按所选区域选择角色表，之后可再切回。此功能为实验性，孵化/进化尚未完成全流程验证。</p>
     <p class="setting-help" id="sixFieldStatus"></p>`;
-  body.insertBefore(section, body.firstChild);
+  host.append(section);
   const select = section.querySelector('#sixFieldSelect');
   const button = section.querySelector('#btnSixFieldApply');
   const status = section.querySelector('#sixFieldStatus');
@@ -66,7 +67,9 @@ function probeSix() {
     finish();
     const section = document.getElementById('sixFieldSection');
     if (!section) return;
-    const found = !!data.six;
+    // V9 exposes its own eleven-region control.  The older six-field helper
+    // must not be shown there, even if its probe magic is still present.
+    const found = !!data.six && !data.v9;
     lastRomKey = key;
     section.hidden = !found;
     if (!found) section.removeAttribute('data-six');

@@ -8,6 +8,7 @@ import {
 import { AudioEngine } from './audio.js';
 import {
   COLOR_NAMES, colorEntries, renderTama, renderThumbnail,
+  setLocalArtProvider, paintArtView, regionThumbnails,
 } from './preview.js';
 
 const CLOCK = 96_000_000;
@@ -43,10 +44,13 @@ for (const id of [
   'modChar', 'modEyes', 'modColor', 'modAge',
   'modSignBox', 'modSign', 'modSignHelp', 'modSignNext', 'btnModSignSync',
   'modGrowthBox', 'modGrowthCurrent', 'modGrowthNext', 'modGrowthInputs', 'modGrowthWarnings', 'modGrowthTiming',
+  'modSignFallback', 'modGrowthFallback',
+  'btnBackupOpenSaves', 'btnBackupCreate', 'btnBackupExport', 'modBackupHelp',
   'modHunger', 'modHappy', 'modCleanliness', 'modFuel', 'modMistakes',
   'modMeals', 'modHappyCount', 'modSick', 'modVitamin', 'modClearPoop',
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp',
   'modAreaProgress', 'modAreaProgressHelp', 'modPlanetBox',
+  'modRegionThumbs', 'modRegionHelp',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
   'btnModBookViewedAll', 'btnModBookUnviewedAll',
@@ -83,6 +87,7 @@ const state = {
   modifierAdvancedDirty: false,
   modifierPreviewSeq: 0,
   modifierColorSeq: 0,
+  modifierRegionSeq: 0,
   modifierSeq: 0,
   modifierPending: new Map(),
   saveSeq: 0,
@@ -499,6 +504,52 @@ function renderSettings() {
   }
 }
 
+const SETTINGS_TABS = ['pet', 'look', 'sign', 'world', 'dna', 'book', 'economy', 'growth', 'backup', 'advanced'];
+const SETTINGS_TAB_KEY = 'ggpt-settings-tab';
+
+function selectSettingsTab(name, persist = true) {
+  if (!SETTINGS_TABS.includes(name)) name = 'pet';
+  for (const button of dom.settingsDialog.querySelectorAll('[data-settings-tab]')) {
+    const selected = button.dataset.settingsTab === name;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  for (const panel of dom.settingsDialog.querySelectorAll('[data-settings-panel]')) {
+    panel.hidden = panel.dataset.settingsPanel !== name;
+  }
+  const body = dom.settingsDialog.querySelector('.modal-body');
+  if (body) body.scrollTop = 0;
+  if (persist) {
+    try { localStorage.setItem(SETTINGS_TAB_KEY, name); } catch (_) { /* ignore */ }
+  }
+  if (name === 'look') void renderModifierAppearancePreview();
+  if (name === 'sign') updateV9SignHint();
+}
+
+function setupSettingsTabs() {
+  const nav = dom.settingsDialog?.querySelector('.settings-tabs');
+  if (!nav) return;
+  const buttons = [...nav.querySelectorAll('[data-settings-tab]')];
+  for (const button of buttons) {
+    button.addEventListener('click', () => selectSettingsTab(button.dataset.settingsTab));
+    button.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const step = event.key === 'ArrowRight' ? 1 : -1;
+      const next = buttons[(buttons.indexOf(button) + step + buttons.length) % buttons.length];
+      next.focus();
+      selectSettingsTab(next.dataset.settingsTab);
+    });
+  }
+  let saved = 'pet';
+  try {
+    const value = localStorage.getItem(SETTINGS_TAB_KEY);
+    if (SETTINGS_TABS.includes(value)) saved = value;
+  } catch (_) { /* ignore */ }
+  selectSettingsTab(saved, false);
+}
+
 function getInstallHint() {
   if (isStandalone()) return '已作为主屏幕应用运行，浏览器地址栏和工具栏会隐藏。';
   if (isIOS()) return 'iPhone / iPad Safari：点击分享按钮，然后选择“添加到主屏幕”。注意：iOS 主屏幕应用的存储与 Safari 隔离，安装后需要在独立应用里重新导入 ROM。';
@@ -579,6 +630,7 @@ function teardownWorker() {
   state.previousStats = null;
   state.measuredSpeed = null;
   state.modifierInfo = null;
+  setLocalArtProvider(null);
   audio.setNote(0);
   releaseAllInputs();
 }
@@ -638,6 +690,27 @@ function requestWorkerModifier(message, timeout = 60000) {
     state.worker.postMessage({ ...message, id });
   });
 }
+
+function requestWorkerArt(message, timeout = 60000) {
+  return requestWorkerModifier(message, timeout);
+}
+
+// The provider only forwards requests to the current simulator worker.  All
+// image decoding happens there, from the local ROM, and is never persisted.
+const localArtProvider = {
+  async characterViews(requests) {
+    const info = await requestWorkerArt({ type: 'art-views', requests });
+    return info.views;
+  },
+  async colorPalettes() {
+    const info = await requestWorkerArt({ type: 'art-colors' });
+    return info.palettes;
+  },
+  async regionThumbnails() {
+    const info = await requestWorkerArt({ type: 'art-regions' });
+    return info.regions;
+  },
+};
 
 function handleWorkerMessage(event) {
   const message = event.data || {};
@@ -742,6 +815,7 @@ async function startWorker(romRecord, saveRecord) {
 
   const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   state.worker = worker;
+  setLocalArtProvider(localArtProvider);
   worker.onmessage = handleWorkerMessage;
   worker.onerror = handleWorkerFatal;
   worker.onmessageerror = () => handleWorkerFatal({ message: '模拟器 Worker 消息解码失败' });
@@ -1251,6 +1325,7 @@ const V9_GROWTH_ROUTE_NAMES = {
 function renderModifierGrowth(info) {
   const growth = info.growth;
   dom.modGrowthBox.hidden = !info.features?.v9;
+  dom.modGrowthFallback.hidden = !!info.features?.v9;
   dom.modGrowthWarnings.replaceChildren();
   if (!info.features?.v9) return;
   if (!growth?.supported) {
@@ -1291,6 +1366,58 @@ function renderModifierGrowth(info) {
     dom.modGrowthWarnings.append(paragraph);
   }
   dom.modGrowthTiming.textContent = growth.timing || '';
+}
+
+function updateModifierRegionSelection() {
+  const value = String(dom.modField.value);
+  for (const card of dom.modRegionThumbs.querySelectorAll('[data-region-id]')) {
+    card.classList.toggle('selected', card.dataset.regionId === value);
+  }
+}
+
+async function renderModifierRegionThumbnails(info) {
+  const seq = ++state.modifierRegionSeq;
+  dom.modRegionThumbs.replaceChildren();
+  if (!info?.features?.v9) {
+    dom.modRegionHelp.hidden = true;
+    dom.modRegionHelp.textContent = '';
+    return;
+  }
+  dom.modRegionHelp.hidden = false;
+  dom.modRegionHelp.textContent = '正在从本机 ROM 解码 11 个区域缩略图（离线）…';
+  try {
+    const regions = await regionThumbnails();
+    if (seq !== state.modifierRegionSeq) return;
+    const enabled = !!info.field?.supported && !!info.pet?.alive && !state.modifierBusy;
+    for (const region of regions) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'modifier-region-card';
+      button.dataset.regionId = String(region.id);
+      button.disabled = !enabled;
+      button.title = `切换当前区域：${info.field?.names?.[region.id] || region.id}`;
+      button.setAttribute('aria-label', button.title);
+      const canvas = document.createElement('canvas');
+      paintArtView(canvas, region);
+      const text = document.createElement('span');
+      text.textContent = `${region.id}. ${info.field?.names?.[region.id] || region.id}`;
+      button.append(canvas, text);
+      button.addEventListener('click', () => {
+        if (state.modifierBusy || !info.field?.supported || !info.pet?.alive) return;
+        const changed = dom.modField.value !== String(region.id);
+        dom.modField.value = String(region.id);
+        applyModifierFieldMapping();
+        updateModifierRegionSelection();
+        if (changed) markModifierAdvancedDirty();
+      });
+      dom.modRegionThumbs.append(button);
+    }
+    updateModifierRegionSelection();
+    dom.modRegionHelp.textContent = '缩略图读取自本机 ROM 的 11 区域 DNA 图标表：Star Forest 是 ROM 自带的 512×256 场景图，其余为区域图标。新区完整背景仍复用原版槽位，本工具不伪造官方背景。点选缩略图可切换当前区域，应用前不会写入。';
+  } catch (_) {
+    if (seq !== state.modifierRegionSeq) return;
+    dom.modRegionHelp.textContent = '当前 ROM 或本机浏览器无法解码区域缩略图；区域文字选择仍可正常使用。';
+  }
 }
 
 function fillModifierCharacterSelect(select, characters, currentId, currentStage) {
@@ -1447,7 +1574,7 @@ function clearModifierAppearancePreview() {
     const context = canvas.getContext('2d');
     context.clearRect(0, 0, canvas.width, canvas.height);
   }
-  if (dom.modPreviewStatus) dom.modPreviewStatus.textContent = '正在加载在线角色预览图…';
+  if (dom.modPreviewStatus) dom.modPreviewStatus.textContent = '正在从本地 ROM 解码角色预览…';
   if (dom.modColorSwatches) dom.modColorSwatches.replaceChildren();
 }
 
@@ -1468,9 +1595,9 @@ async function renderModifierAppearancePreview() {
   const eyes = parseModifierCharacterValue(dom.modEyes.value);
   const color = Number(dom.modColor.value);
   if (!body || !eyes || !Number.isInteger(color)) return;
-  dom.modPreviewStatus.textContent = '正在加载在线角色预览图…';
+  dom.modPreviewStatus.textContent = '正在从本地 ROM 解码角色预览…';
   try {
-    await Promise.all([
+    const [beforeView, afterView] = await Promise.all([
       renderTama(dom.modPreviewBefore, info.pet.characterId, info.pet.eyeId, info.pet.color),
       renderTama(dom.modPreviewAfter, body.id, eyes.id, color),
     ]);
@@ -1478,10 +1605,12 @@ async function renderModifierAppearancePreview() {
     const targetField = modifierFieldTarget(info);
     if (dom.modPreviewBeforeLabel) dom.modPreviewBeforeLabel.textContent = `修改前${info.field?.name ? ` · ${info.field.name}` : ''}`;
     if (dom.modPreviewAfterLabel) dom.modPreviewAfterLabel.textContent = `修改后${targetField ? ` · ${targetField.name}` : ''}`;
-    dom.modPreviewStatus.textContent = '预览已加载；修改角色、眼睛或颜色时右侧会即时更新。';
+    dom.modPreviewStatus.textContent = afterView?.kind === 'sign'
+      ? '预览已从本机 ROM 解码；这是 V9 星座固定立绘，原版眼睛/颜色基因不会改变其外观。'
+      : '预览已从本机 ROM 解码；修改角色、眼睛或颜色时右侧会即时更新。';
   } catch (_) {
     if (seq !== state.modifierPreviewSeq) return;
-    dom.modPreviewStatus.textContent = '在线角色预览图暂不可用（需要联网访问 TamaParaGenerator）；存档修改仍可正常使用，效果会在游戏中生效。';
+    dom.modPreviewStatus.textContent = '本地 ROM 暂不支持解码这个角色（离线，不联网）；存档修改仍可正常使用，效果会在游戏中生效。';
   }
 }
 
@@ -1539,7 +1668,10 @@ function markModifierAdvancedDirty() {
 
 function handleModifierAdvancedEdit(event) {
   if (event.target === dom.modChar) refreshModifierEyeSelect();
-  if (event.target === dom.modField) applyModifierFieldMapping();
+  if (event.target === dom.modField) {
+    applyModifierFieldMapping();
+    updateModifierRegionSelection();
+  }
   if (event.target === dom.modChar || event.target === dom.modSign) updateV9SignHint();
   markModifierAdvancedDirty();
   if (event.target === dom.modChar || event.target === dom.modEyes || event.target === dom.modColor) {
@@ -1564,6 +1696,10 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modCells.replaceChildren();
     dom.modAreaProgress.replaceChildren();
     dom.modAreaProgressHelp.textContent = '没有可用的区域进度数据。';
+    dom.modifierRegionSeq++;
+    dom.modRegionThumbs.replaceChildren();
+    dom.modRegionHelp.hidden = true;
+    dom.modRegionHelp.textContent = '';
     dom.modField.replaceChildren();
     dom.modField.disabled = true;
     dom.modFieldHelp.textContent = '当前版本没有可切换的区域字段。';
@@ -1576,11 +1712,13 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modCellsHelp.textContent = '没有可用的生态区域数据。';
     dom.modBookHelp.textContent = '没有可用的图鉴数据。';
     dom.modSignBox.hidden = true;
+    dom.modSignFallback.hidden = false;
     dom.modSign.replaceChildren();
     dom.modSign.disabled = true;
     dom.modSignNext.textContent = '没有可用的星座血统数据。';
     dom.btnModSignSync.disabled = true;
     dom.modGrowthBox.hidden = true;
+    dom.modGrowthFallback.hidden = false;
     dom.modGrowthCurrent.textContent = '没有可用的成长预测数据。';
     dom.modGrowthNext.textContent = '';
     dom.modGrowthInputs.textContent = '';
@@ -1623,6 +1761,7 @@ function renderModifierAdvancedInfo(info, busy) {
 
   const v9 = !!info.features?.v9;
   dom.modSignBox.hidden = !v9;
+  dom.modSignFallback.hidden = v9;
   dom.modSign.disabled = busy || !v9;
   dom.btnModSignSync.disabled = busy || !v9;
   if (v9) {
@@ -1641,6 +1780,7 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modSignNext.textContent = '当前 ROM 未检测到 V9 星座血统结构。';
   }
   renderModifierGrowth(info);
+  void renderModifierRegionThumbnails(info);
 
   const careDisabled = busy || !pet.alive;
   for (const [id, value] of [
@@ -1890,6 +2030,21 @@ function renderModifierInfo() {
   }
   const address = Number.isInteger(info.settingsAddress) ? `0x${info.settingsAddress.toString(16)}` : '—';
   dom.modifierStatus.textContent = `${info.editionName || '未知版本'} · ${info.familyName || info.family || '—'} · 设置页 ${address}`;
+  const structure = info.features?.v9
+    ? 'V9 结构已验证（星座血统、成长表、11 区域与独立 Zodiac 页）'
+    : info.features?.mod === 'v8'
+      ? 'V8 结构（无 V9 星座 / 11 区域字段）'
+      : info.features?.mod === 'v7'
+        ? 'V7 结构（保持原版进度布局）'
+        : '通用 / 原版结构';
+  const appearance = info.appearance?.status === 'native'
+    ? 'H717 原生外观重建（不写 ROM 补丁）'
+    : info.appearance?.status === 'patched'
+      ? '外观重建补丁已在模拟器覆盖层'
+      : info.appearance?.status === 'stock'
+        ? '原版外观代码（应用时会先备份再安装经过验证的补丁）'
+        : '外观代码未识别（相关控件已禁用）';
+  dom.modBackupHelp.textContent = `当前检测：${structure}；外观路径：${appearance}。写入前校验设置页 CRC，写入后重新读取当前存档并重载游戏。`;
   dom.modPoints.textContent = formatNumber(info.points);
   dom.modPointsInput.value = String(info.points);
   const items = Array.isArray(info.items) ? info.items : [];
@@ -1994,6 +2149,20 @@ async function createModifierBackup() {
   renderSaveList();
   renderCurrentCard();
   return copy;
+}
+
+async function createManualModifierBackup() {
+  if (!state.ready) {
+    showToast('模拟器尚未就绪', 2500);
+    return;
+  }
+  try {
+    await enqueueSave();
+    const copy = await createModifierBackup();
+    showToast(`已创建备份：${copy.name}`, 3200);
+  } catch (error) {
+    showToast(`创建备份失败：${error && error.message ? error.message : error}`, 3800);
+  }
 }
 
 async function applyModifierAction(action, params, confirmationText) {
@@ -3155,7 +3324,11 @@ function bindScreenGestures() {
 function openDialog(id) {
   const dialog = document.getElementById(id);
   if (!dialog) return;
-  if (id === 'settingsDialog') renderSettings();
+  if (id === 'settingsDialog') {
+    renderSettings();
+    const body = dialog.querySelector('.modal-body');
+    if (body) body.scrollTop = 0;
+  }
   if (id === 'savesDialog') { renderSaveList(); renderCurrentCard(); }
   releaseAllInputs();
   if (!dialog.open) dialog.showModal();
@@ -3322,6 +3495,7 @@ async function exitFocus() {
 }
 
 function bindAppEvents() {
+  setupSettingsTabs();
   dom.btnSaves.addEventListener('click', () => openDialog('savesDialog'));
   dom.btnSettings.addEventListener('click', () => openDialog('settingsDialog'));
   dom.btnQuickSave.addEventListener('click', () => { void manualSave(); });
@@ -3332,6 +3506,12 @@ function bindAppEvents() {
   dom.btnBaseNew.addEventListener('click', () => { void baseNewSlot(); });
   dom.btnExportSave.addEventListener('click', () => { void exportSlot(activeSlot()); });
   dom.btnImportSave.addEventListener('click', () => dom.saveFileInput.click());
+  dom.btnBackupOpenSaves.addEventListener('click', () => {
+    dom.settingsDialog.close();
+    openDialog('savesDialog');
+  });
+  dom.btnBackupCreate.addEventListener('click', () => { void createManualModifierBackup(); });
+  dom.btnBackupExport.addEventListener('click', () => { void exportSlot(activeSlot()); });
   dom.btnReplaceRom.addEventListener('click', () => {
     dom.settingsDialog.close();
     openImportDialog(false);

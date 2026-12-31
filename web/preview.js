@@ -1,13 +1,10 @@
-// Online character/appearance previews.
+// Local-only character, palette and region thumbnails.
 //
-// The actual character art (body/eyes/mouth sprites, palette index maps and
-// per-character palettes) is loaded on demand from the fan TamaParaGenerator v2
-// site.  That project / the underlying game art is not distributed in this
-// repository.  The composition code below mirrors its preview layout:
-// body + eyes + mouth with the body's eye/mouth offsets, plus palette tinting
-// of the body and mouth sprites.  No game ROM, save or device key is involved.
+// Everything is decoded from the user's own ROM inside the simulator worker.
+// No game art, save, key or derived image is uploaded, persisted or bundled.
+// The provider is installed by app.js and survives for one worker generation.
 
-const PREVIEW_BASE = 'https://iceomort.github.io/tamaparageneratorv2/';
+import { rgb565ToRgb } from './romart.js';
 
 // Game colour IDs 0..15, plus 31 = original palette.  Names follow the game /
 // ParaLab's palette labels (the generator's English names differ slightly).
@@ -16,175 +13,83 @@ export const COLOR_NAMES = [
   '橘色', '玫瑰色', '薰衣草紫', '天蓝色', '莱姆绿', '奶油色', '白色', '灰色',
 ];
 
-let dataPromise = null;
-let previewData = null;
-let spritePalettes = null;
+let provider = null;
 let colorEntriesCache = null;
-let lastPreviewFailure = 0;
-const imageCache = new Map();
-const indexMapCache = new Map();
-const compositionCache = new Map();
+let regionCache = null;
+let viewQueue = [];
+let viewScheduled = false;
 
-async function fetchJson(name) {
-  const response = await fetch(PREVIEW_BASE + name, { cache: 'force-cache' });
-  if (!response.ok) throw new Error(`预览数据 HTTP ${response.status}`);
-  return response.json();
+/** Install a worker-backed provider.  Called for every new worker so caches
+ * from a previously loaded ROM (V8/V9 may share a flash identity) are dropped. */
+export function setLocalArtProvider(value) {
+  for (const item of viewQueue) item.reject(new Error('本地 ROM 已切换或卸载'));
+  provider = value || null;
+  colorEntriesCache = null;
+  regionCache = null;
+  viewQueue = [];
+  viewScheduled = false;
 }
 
-async function ensureData() {
-  if (previewData) return previewData;
-  if (dataPromise) return dataPromise;
-  if (lastPreviewFailure && Date.now() - lastPreviewFailure < 60_000) {
-    throw new Error('预览源暂不可用');
+function ensureProvider() {
+  if (!provider || typeof provider.characterViews !== 'function') {
+    throw new Error('本地 ROM 素材尚未就绪');
   }
-  dataPromise = Promise.all([fetchJson('data.json'), fetchJson('sprite-palettes.json')])
-    .then(([data, palettes]) => {
-      previewData = {
-        characters: new Map(data.Characters.map((character) => [character.Id, character])),
-        palettes: data.Palettes,
-      };
-      spritePalettes = palettes;
-      return previewData;
-    })
-    .catch((error) => {
-      lastPreviewFailure = Date.now();
-      dataPromise = null;
-      throw error;
-    });
-  return dataPromise;
 }
 
-function loadImage(url) {
+async function flushViews() {
+  viewScheduled = false;
+  const batch = viewQueue;
+  viewQueue = [];
+  if (!batch.length) return;
+  try {
+    ensureProvider();
+    const views = await provider.characterViews(batch.map((item) => item.request));
+    if (!Array.isArray(views) || views.length !== batch.length) {
+      throw new Error('本地 ROM 预览返回格式不正确');
+    }
+    batch.forEach((item, index) => item.resolve(views[index]));
+  } catch (error) {
+    for (const item of batch) item.reject(error);
+  }
+}
+
+function requestView(request) {
   return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.crossOrigin = 'anonymous';
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('预览图片加载失败'));
-    image.src = url;
+    viewQueue.push({ request, resolve, reject });
+    if (!viewScheduled) {
+      viewScheduled = true;
+      queueMicrotask(() => { void flushViews(); });
+    }
   });
 }
 
-function imageFor(id, kind) {
-  const key = `${id}:${kind}`;
-  if (!imageCache.has(key)) {
-    const path = kind === 'eyes'
-      ? `${PREVIEW_BASE}images/${id}_eyes.png`
-      : `${PREVIEW_BASE}sprites/${id}_${kind}.png`;
-    imageCache.set(key, loadImage(path));
-  }
-  return imageCache.get(key);
-}
-
-function readIndexMap(image) {
-  const canvas = document.createElement('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(image, 0, 0);
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const indices = new Uint8Array(canvas.width * canvas.height);
-  const opaque = new Uint8Array(canvas.width * canvas.height);
-  for (let i = 0; i < indices.length; i++) {
-    indices[i] = pixels[i * 4];
-    opaque[i] = pixels[i * 4 + 3] ? 1 : 0;
-  }
-  return { width: canvas.width, height: canvas.height, indices, opaque };
-}
-
-async function indexMapFor(id, kind) {
-  const key = `${id}:${kind}`;
-  if (!indexMapCache.has(key)) {
-    indexMapCache.set(key, imageFor(id, kind).then(readIndexMap));
-  }
-  return indexMapCache.get(key);
-}
-
-function buildPalette(original, colors) {
-  const palette = original.map((color) => color.slice(0, 3));
-  for (let i = 0; i < Math.floor(colors.length / 4); i++) {
-    if (i < palette.length) palette[i] = [colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2]];
-  }
-  return palette;
-}
-
-function recolour(map, palette) {
-  const canvas = document.createElement('canvas');
-  canvas.width = map.width;
-  canvas.height = map.height;
-  const context = canvas.getContext('2d');
-  const image = context.createImageData(map.width, map.height);
-  for (let i = 0; i < map.indices.length; i++) {
-    if (!map.opaque[i]) continue;
-    const rgb = palette[map.indices[i]] || [0, 0, 0];
-    image.data[i * 4] = rgb[0];
-    image.data[i * 4 + 1] = rgb[1];
-    image.data[i * 4 + 2] = rgb[2];
-    image.data[i * 4 + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
-  return canvas;
-}
-
-function paletteForColor(value) {
-  if (value === 31) return previewData.palettes[0];
-  const entry = previewData.palettes[value + 1];
-  return entry || previewData.palettes[0];
-}
-
-async function composition(bodyId, eyesId, colorValue) {
-  const cacheKey = `${bodyId}:${eyesId}:${colorValue}`;
-  if (compositionCache.has(cacheKey)) return compositionCache.get(cacheKey);
-  const body = previewData.characters.get(bodyId);
-  const eyes = previewData.characters.get(eyesId);
-  if (!body || !eyes) throw new Error('角色预览数据中缺少该角色');
-  const original = spritePalettes[String(bodyId)];
-  if (!original) throw new Error('缺少该角色的调色板');
-  const [bodyMap, mouthMap, eyesImage] = await Promise.all([
-    indexMapFor(bodyId, 'body'),
-    indexMapFor(bodyId, 'mouth'),
-    imageFor(eyesId, 'eyes'),
-  ]);
-  const drawOffset = [0, 0];
-  for (const property of ['EyePos', 'MouthPos']) {
-    for (let i = 0; i < 2; i++) {
-      if (body[property][i] < drawOffset[i]) drawOffset[i] = body[property][i];
-    }
-  }
-  drawOffset[0] = -drawOffset[0];
-  drawOffset[1] = -drawOffset[1];
-  const dimensions = [0, 0];
-  for (const part of [bodyMap, { width: eyesImage.width, height: eyesImage.height }, mouthMap]) {
-    dimensions[0] = Math.max(dimensions[0], part.width + drawOffset[0]);
-    dimensions[1] = Math.max(dimensions[1], part.height + drawOffset[1]);
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = dimensions[0];
-  canvas.height = dimensions[1];
-  const context = canvas.getContext('2d');
-  context.imageSmoothingEnabled = false;
-  const color = paletteForColor(colorValue);
-  const bodyPalette = buildPalette(original.body, color.Colors);
-  const mouthPalette = buildPalette(original.mouth, color.Colors);
-  context.drawImage(recolour(bodyMap, bodyPalette), drawOffset[0], drawOffset[1]);
-  context.drawImage(eyesImage, drawOffset[0] + body.EyePos[0], drawOffset[1] + body.EyePos[1]);
-  context.drawImage(recolour(mouthMap, mouthPalette), drawOffset[0] + body.MouthPos[0], drawOffset[1] + body.MouthPos[1]);
-  const result = { canvas, width: canvas.width, height: canvas.height };
-  compositionCache.set(cacheKey, result);
-  return result;
-}
-
-/** Draw the composed Tama into `canvas`.  colorValue is 0..15, or 31 for the
- * character's original palette. */
-export async function renderTama(canvas, bodyId, eyesId, colorValue) {
-  if (!canvas) return;
-  await ensureData();
-  const result = await composition(bodyId, eyesId, colorValue);
-  canvas.width = result.width;
-  canvas.height = result.height;
+/** Draw any romart view into a canvas, preserving transparency. */
+export function paintArtView(canvas, view) {
+  if (!canvas || !view) return;
+  canvas.width = view.width;
+  canvas.height = view.height;
   const context = canvas.getContext('2d');
   context.imageSmoothingEnabled = false;
   context.clearRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(result.canvas, 0, 0);
+  if (!view.rgba) return;
+  const pixels = new Uint8ClampedArray(view.rgba);
+  context.putImageData(new ImageData(pixels, view.width, view.height), 0, 0);
+}
+
+/**
+ * Draw one character view.  Requests made in the same turn (for example a
+ * whole Tama File page) are combined into one worker message and one decode
+ * pass.  Sign forms automatically use their complete fixed illustration.
+ */
+export async function renderTama(canvas, bodyId, eyesId, colorValue = 31) {
+  if (!canvas) return null;
+  const view = await requestView({
+    bodyId,
+    eyesId: eyesId ?? bodyId,
+    color: colorValue,
+  });
+  paintArtView(canvas, view);
+  return view;
 }
 
 /** A Tama using its own body, eyes and mouth (Tama File / picker thumbnail). */
@@ -208,7 +113,11 @@ function swatchGradient(colors) {
  * palette; 0..15 are the sixteen tint palettes in game order. */
 export async function colorEntries() {
   if (colorEntriesCache) return colorEntriesCache;
-  await ensureData();
+  ensureProvider();
+  const palettes = await provider.colorPalettes();
+  if (!Array.isArray(palettes) || palettes.length < 16) {
+    throw new Error('本地 ROM 没有可用的调色板');
+  }
   const entries = [{
     value: 31,
     name: '原色',
@@ -216,22 +125,30 @@ export async function colorEntries() {
     style: swatchGradient([]),
   }];
   for (let value = 0; value < 16; value++) {
-    const palette = previewData.palettes[value + 1];
+    const raw = Array.isArray(palettes[value]) ? palettes[value] : Array.from(palettes[value] || []);
+    const colors = raw.flatMap((word) => rgb565ToRgb(word));
     entries.push({
       value,
       name: COLOR_NAMES[value],
-      colors: palette?.Colors || [],
-      style: swatchGradient(palette?.Colors || []),
+      colors,
+      style: swatchGradient(colors),
     });
   }
   colorEntriesCache = entries;
   return entries;
 }
 
-/** True when the remote preview source is reachable.  A failed fetch clears
- * the promise so a later network recovery can retry. */
-export async function previewAvailable() {
-  try { await ensureData(); return true; } catch (_) { return false; }
+/** The eleven V9 region thumbnails from the ROM's DNA icon table. */
+export async function regionThumbnails() {
+  if (regionCache) return regionCache;
+  ensureProvider();
+  if (typeof provider.regionThumbnails !== 'function') {
+    throw new Error('本地 ROM 不支持区域缩略图');
+  }
+  regionCache = await provider.regionThumbnails();
+  return regionCache;
 }
 
-export { PREVIEW_BASE };
+export function previewAvailable() {
+  return !!provider;
+}
