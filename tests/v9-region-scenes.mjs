@@ -21,9 +21,9 @@ const expected = [
   ['Tropical', 0, 788, 1134, 'available', 'native'],
   ['Glacier', 1, 821, 1148, 'available', 'native'],
   ['Forest', 2, 755, 1120, 'available', 'native'],
-  ['Land', 3, 1626, 2284, 'unavailable', 'placeholder'],
-  ['Water', 4, 1635, 2291, 'unavailable', 'placeholder'],
-  ['Sky', 5, 1644, 2298, 'unavailable', 'placeholder'],
+  ['Land', 3, 1626, 2284, 'available', 'native'],
+  ['Water', 4, 1635, 2291, 'available', 'native'],
+  ['Sky', 5, 1644, 2298, 'available', 'native'],
   ['Sakura', 6, 789, 1132, 'available', 'custom-derived'],
   ['Ocean', 7, 790, 1133, 'available', 'custom-derived'],
   ['Star Forest', 8, 793, 1136, 'available', 'custom-derived'],
@@ -83,8 +83,8 @@ for (const entry of scenes.catalog) {
     throw Error(`non-deterministic atlas ${entry.id}`);
   }
 }
-if (atlasHashes.size !== 8 || backdropHashes.size !== 8) {
-  throw Error(`expected 8 distinct atlases and 8 distinct previews, got ${atlasHashes.size}/${backdropHashes.size}`);
+if (atlasHashes.size !== 11 || backdropHashes.size !== 11) {
+  throw Error(`expected 11 distinct atlases and 11 distinct previews, got ${atlasHashes.size}/${backdropHashes.size}`);
 }
 if (sha(flash) !== beforeHash) throw Error('scene extraction mutated the flash image');
 let unknownThrew = false;
@@ -95,9 +95,20 @@ if (!unknownThrew) throw Error('unknown region should throw');
 const corruptedDna = new Uint8Array(flash);
 corruptedDna[0x103000] ^= 0xFF;
 if (openRegionScenes(corruptedDna) !== null) throw Error('corrupted DNA fingerprint was accepted');
-// The map-chain fingerprint is covered by invalid flash below.
+// Reject shared map records that could read past their own seven-header group.
+for (const id of [2284, 2291, 2298]) {
+  const bad = flash.slice();
+  const view = new DataView(bad.buffer);
+  const pack = 0x111000 + view.getUint32(0x111024, true);
+  const start = pack + view.getUint32(pack + id * 4, true);
+  view.setUint32(start, 0xffffffff, true);
+  if (openRegionScenes(bad)) throw Error('out-of-bounds shared map accepted');
+  bad.set(flash);
+  bad[start + 1048] ^= 1;
+  if (openRegionScenes(bad)) throw Error('inconsistent shared map group accepted');
+}
 const zeros = new Uint8Array(0x1000000);
 if (openRegionScenes(zeros) !== null) throw Error('zero image was accepted');
 if (openRegionScenes(flash.subarray(0, 0x100000)) !== null) throw Error('truncated flash was accepted');
 
-console.log('V9 region scene tests OK: 8/11 usable atlases, 3 unavailable, crop + fingerprints verified');
+console.log('V9 region scene tests OK: 11/11 usable atlases, crop + fingerprints verified');

@@ -28,8 +28,8 @@ Paramix Studio / ParaLab 的原始分析见：
    立绘；ROM 没有时长/循环/状态机数据，播放节奏由本工具定义；缺失的命名动作
    以禁用项明示，不用其他姿势替代。
 3. **星座遗传**：V9 `q+0xFC4` 的 0–12 读写、清除和身体同步。
-4. **场景生态**：当前区域、V9 新区访问/成熟度。V9.1 增加 8 个可用 512×512
-   背景图集和区域卡上的 128×128 地形层 preview；Land/Water/Sky 只有占位图，
+4. **场景生态**：当前区域、V9 新区访问/成熟度。V9.1 增加 11 个可用 512×512
+   背景图集和区域卡上的 128×128 地形层 preview；Land/Water/Sky 使用共享图块，
    Sakura 至 Future City 为 V9 ROM 内的 V2 系重制。区域初始化标记可以安全
    建立/补写，切换按原生规则交换生态数据与独立进度。
 5. **DNA Cell**：11 个独立区域的 field DNA/Cell 数量，最大总数 11。
@@ -91,10 +91,9 @@ Paramix Studio / ParaLab 的原始分析见：
   完整固定立绘，不叠加眼睛或改配色。
 - Tama File 缩略图、外观修改前/后和颜色选择均来自同一本地解码器。多个请求
   合并在同一个 worker 批次中，不请求外部图片。
-- V9.1 区域场景不再使用旧缩略图 UI：8 个可用 512×512 图集（Tropical、
+- V9.1 区域场景不再使用旧缩略图 UI：11 个可用 512×512 图集（Tropical、
   Glacier、Forest 为原版；Sakura、Ocean、Star Forest、Snow Village、
-  Future City 为 V9 ROM 内的 V2 系重制），Land/Water/Sky 为占位图，显示为
-  “无可用背景”。卡片 128×128 是地形层 crop，不是实机截图；完整地图只在
+  Future City 为 V9 ROM 内的 V2 系重制），Land/Water/Sky 按各自的七个共享资源头解析。卡片 128×128 是地形层 crop，不是实机截图；完整地图只在
   本机内存中解码。
 - 解码图片只存在于内存和 Canvas 中；不写入 IndexedDB，不进入 Service Worker
   缓存，不上传。Service Worker 只缓存程序代码与静态界面。

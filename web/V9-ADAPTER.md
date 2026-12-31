@@ -234,7 +234,7 @@ worker 消息。ROM 切换时清空缓存。
   全中性页生成 467 条候选路线（Kid 155、Young 56、Adult 256）。
 - 动作/区域背景：`tests/v9-actions.mjs` 覆盖 147 条可清理角色记录 × 20 个姿势、
   24 条静态星座记录和真实图层 tint/crop；`tests/v9-region-scenes.mjs` 验证
-  8/11 可用、3 个占位及 crop/atlas 逐像素关系。
+  11/11 可用、共享图块边界及 crop/atlas 逐像素关系。
 - 回归范围：V9-Lv5、V9 Story 和 12 个星座 ROM 上的成长/目标/动作/场景测试
   共 52 项通过；V9 Story 修改器测试、V9/V8 romart 测试通过；V7/V8 图鉴回归
   通过。

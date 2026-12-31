@@ -593,7 +593,23 @@ function decodeSpriteCellAt(bytes, pack, spriteIndex, cell) {
     throw new RangeError('romart: sprite cell index must be a non-negative integer');
   }
   const start = pack.packStart + pack.offsets[spriteIndex];
-  const end = pack.packStart + pack.offsets[spriteIndex + 1];
+  let end = pack.packStart + pack.offsets[spriteIndex + 1];
+  // The three alternate V9 maps each share payloads across seven headers.
+  // Only extend the first header within its verified group, excluding padding.
+  if ([2284, 2291, 2298].includes(spriteIndex) && end - start === 1048 &&
+      spriteIndex + 7 <= pack.spriteCount && u32(bytes, start + 4) === 0x004003a3) {
+    const groupEnd = pack.packStart + pack.offsets[spriteIndex + 7];
+    const size = u32(bytes, start);
+    if (size <= 7 * 1048 || size > groupEnd - start || groupEnd - start - size > 3)
+      throw new Error('romart: invalid shared map extent');
+    for (let j = 1; j < 7; j++) {
+      const header = start + j * 1048;
+      if (pack.packStart + pack.offsets[spriteIndex + j] !== header ||
+          header + u32(bytes, header) !== start + size)
+        throw new Error('romart: inconsistent shared map headers');
+    }
+    end = start + size;
+  }
   const length = end - start;
   if (length < 24) throw new Error(`romart: sprite ${spriteIndex} is shorter than its header`);
 

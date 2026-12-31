@@ -1,9 +1,7 @@
 // Read-only V9 region backdrop extraction from a user-supplied flash image.
 //
-// V9 has eight usable 512x512 tile atlases: Tropical, Glacier, Forest and the
-// five added areas.  The native Land / Water / Sky rows contain uniform
-// placeholder maps and the V9 game renders them as broken / blank backgrounds.
-// They are reported as unavailable instead of substituting another region.
+// V9 has eleven terrain atlases. Land, Water and Sky use shared payloads.
+// The decoder verifies the group before following any tile offsets.
 //
 // The five added atlases are custom assets already present in the V9 ROM
 // (V2-lineage replacements of native map slots); they are not official
@@ -33,11 +31,11 @@ const BASE_ROWS = Object.freeze([
   { id: 2, key: 'forest', name: 'Forest', table: 'native', row: 4, baseComposite: 755, mapSprite: 1120,
     status: 'available', provenance: 'native', selection: { field: 2, group: 0, extraIndex: 0 } },
   { id: 3, key: 'land', name: 'Land', table: 'alternate', row: 0, baseComposite: 1626, mapSprite: 2284,
-    status: 'unavailable', reason: 'placeholder-only', provenance: 'placeholder', selection: { field: 0, group: 1, extraIndex: 0 } },
+    status: 'available', provenance: 'native', selection: { field: 0, group: 1, extraIndex: 0 } },
   { id: 4, key: 'water', name: 'Water', table: 'alternate', row: 2, baseComposite: 1635, mapSprite: 2291,
-    status: 'unavailable', reason: 'placeholder-only', provenance: 'placeholder', selection: { field: 1, group: 1, extraIndex: 0 } },
+    status: 'available', provenance: 'native', selection: { field: 1, group: 1, extraIndex: 0 } },
   { id: 5, key: 'sky', name: 'Sky', table: 'alternate', row: 4, baseComposite: 1644, mapSprite: 2298,
-    status: 'unavailable', reason: 'placeholder-only', provenance: 'placeholder', selection: { field: 2, group: 1, extraIndex: 0 } },
+    status: 'available', provenance: 'native', selection: { field: 2, group: 1, extraIndex: 0 } },
   { id: 6, key: 'sakura', name: 'Sakura', table: 'hook', row: 1, baseComposite: 789, mapSprite: 1132,
     status: 'available', provenance: 'custom-derived', selection: { field: 0, group: 0, extraIndex: 1 } },
   { id: 7, key: 'ocean', name: 'Ocean', table: 'hook', row: 2, baseComposite: 790, mapSprite: 1133,
@@ -170,8 +168,7 @@ export function openRegionScenes(flashImage) {
   }
 
   // Decode dimensions once during validation so a later UI call cannot get a
-  // half-usable catalog.  The native Land/Water/Sky placeholders use a
-  // different/broken layout, so they are deliberately not decoded or shown.
+  // half-usable catalog.
   try {
     for (const row of BASE_ROWS) {
       if (row.status !== 'available') continue;
@@ -195,7 +192,7 @@ export function openRegionScenes(flashImage) {
   const scenes = {
     flash: bytes,
     catalog,
-    /** 512x512 RGBA tile atlas; null for the placeholder-only regions 3..5. */
+    /** 512x512 RGBA tile atlas. */
     decodeAtlas(regionId) {
       const entry = byId.get(regionId);
       if (!entry) throw new RangeError('region-scenes: unknown region id');
