@@ -11,11 +11,13 @@ import {
   buildBookRoster, patchAppearanceSettingsPage, appearancePatchInfo,
   installAppearancePatch, APPEARANCE_PENDING, activeTamaPage,
   PROFILE_FIELD_NAMES, u16, u32,
-  detectModFeatures,
+  detectModFeatures, setV9Region,
 } from './modifier.js';
-import { predictV9GrowthFromImage, readV9GrowthTables } from './growth.js';
+import { predictV9Growth, readV9GrowthTables } from './growth.js';
 import { growthTargetCatalog, planV9GrowthTarget } from './growth-target.js';
 import { openRomArt, rgb565ToRgb } from './romart.js';
+import { openRegionScenes } from './region-scenes.js';
+import { characterActionInfo, characterActionFrames } from './character-actions.js';
 
 const CLOCK = 96_000_000;
 const wasmReady = init();
@@ -320,6 +322,37 @@ function regionThumbnailViews() {
   });
 }
 
+let regionScenesPrepared = false;
+let regionScenesArt = null;
+let regionScenesValue = null;
+
+function getRegionScenes() {
+  const art = getRomArt();
+  if (!regionScenesPrepared || regionScenesArt !== art) {
+    regionScenesPrepared = true;
+    regionScenesArt = art;
+    regionScenesValue = openRegionScenes(art.flash);
+  }
+  if (!regionScenesValue) throw new Error('当前 ROM 不符合已验证的 V9 区域场景结构');
+  return regionScenesValue;
+}
+
+function regionSceneViews() {
+  const scenes = getRegionScenes();
+  return scenes.catalog.map((entry) => {
+    if (entry.status !== 'available') return { ...entry, preview: null };
+    const preview = scenes.decodeBackdrop(entry.id);
+    return {
+      ...entry,
+      preview: {
+        kind: preview.kind, width: preview.width, height: preview.height,
+        crop: preview.crop, rgba: preview.rgba,
+      },
+      atlas: { width: 512, height: 512 },
+    };
+  });
+}
+
 function getItemCatalog(edition, family, flash = null) {
   if (family === 'neon') return [];
   if (catalogCache && catalogCache.edition === edition) return catalogCache.items;
@@ -336,6 +369,33 @@ function getCharacterCatalog(edition, flash = null) {
   if (characters.length) characterCache = { edition, characters };
   return characters;
 }
+
+function regionGrowthPreviews(page, tables, features) {
+  const previews = [];
+  for (let region = 0; region < 11; region++) {
+    try {
+      const copy = new Uint8Array(page);
+      setV9Region(copy, region, { features, family: 'gen3' });
+      const prediction = predictV9Growth(copy, tables);
+      previews.push({
+        region,
+        switchable: true,
+        supported: prediction.supported,
+        next: prediction.supported ? prediction.next : null,
+        reason: prediction.supported ? null : prediction.reason,
+        warnings: prediction.supported ? prediction.warnings : [],
+        rare: prediction.supported ? prediction.rare : null,
+      });
+    } catch (error) {
+      previews.push({
+        region, switchable: false, supported: false, next: null,
+        reason: error && error.message ? error.message : String(error),
+      });
+    }
+  }
+  return previews;
+}
+
 function modifierInfo(includeCatalog = true) {
   const context = readSaveContext();
   const image = readFullFlash();
@@ -348,11 +408,11 @@ function modifierInfo(includeCatalog = true) {
   const advanced = analyzeAdvancedSettings(context.settings.page, context.family, features);
   const book = buildBookRoster(characters, context.family, context.settings.page, features);
   const appearance = appearancePatchInfo(image, context.family);
-  const growth = features.v9
-    ? predictV9GrowthFromImage(context.settings.page, image)
-    : null;
-  const growthTargets = features.v9
-    ? growthTargetCatalog(readV9GrowthTables(image))
+  const growthTables = features.v9 ? readV9GrowthTables(image) : null;
+  const growth = growthTables ? predictV9Growth(context.settings.page, growthTables) : null;
+  const growthTargets = growthTables ? growthTargetCatalog(growthTables) : null;
+  const regionGrowth = growthTables
+    ? regionGrowthPreviews(context.settings.page, growthTables, features)
     : null;
   const characterName = characterById.get(pet.characterId)?.name || '';
   const eyeName = characterById.get(pet.eyeId)?.name || '';
@@ -382,6 +442,7 @@ function modifierInfo(includeCatalog = true) {
     sign,
     growth,
     growthTargets,
+    regionGrowth,
     appearance,
     sixField: context.family === 'gen3' && context.settings.page[0xF0F] === 0x5A,
     rtcSeconds: machine.rtc(),
@@ -906,6 +967,58 @@ self.onmessage = async (event) => {
         const id = msg.id;
         try {
           post({ type: 'modifier', id, ok: true, info: { regions: regionThumbnailViews() } });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-region-scenes': {
+        const id = msg.id;
+        try {
+          post({
+            type: 'modifier', id, ok: true,
+            info: { supported: true, regions: regionSceneViews() },
+          });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-region-atlas': {
+        const id = msg.id;
+        try {
+          const regionId = Number(msg.regionId);
+          if (!Number.isInteger(regionId) || regionId < 0 || regionId > 10) {
+            throw new Error('区域场景编号不正确');
+          }
+          const scenes = getRegionScenes();
+          post({ type: 'modifier', id, ok: true, info: { atlas: scenes.decodeAtlas(regionId) } });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-action-info': {
+        const id = msg.id;
+        try {
+          post({
+            type: 'modifier', id, ok: true,
+            info: characterActionInfo(getRomArt(), msg.bodyId),
+          });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'art-action-frames': {
+        const id = msg.id;
+        try {
+          const actions = Array.isArray(msg.actions) ? msg.actions : [];
+          const frames = characterActionFrames(
+            getRomArt(), msg.bodyId, actions.map((value) => Number(value)),
+            { color: Number.isInteger(msg.color) ? msg.color : 31 },
+          );
+          post({ type: 'modifier', id, ok: true, info: frames });
         } catch (error) {
           post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
         }

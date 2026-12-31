@@ -8,7 +8,7 @@ import {
 import { AudioEngine } from './audio.js';
 import {
   COLOR_NAMES, colorEntries, renderTama, renderThumbnail,
-  setLocalArtProvider, paintArtView, regionThumbnails,
+  setLocalArtProvider, paintArtView,
 } from './preview.js';
 
 const CLOCK = 96_000_000;
@@ -46,6 +46,9 @@ for (const id of [
   'modGrowthBox', 'modGrowthCurrent', 'modGrowthNext', 'modGrowthInputs', 'modGrowthWarnings', 'modGrowthTiming',
   'modGrowthConditions', 'modGrowthTargetBox', 'modGrowthTarget', 'modGrowthPlan', 'modGrowthPlanStatus',
   'btnGrowthPlan', 'btnGrowthApply', 'modGrowthAllowTimer',
+  'modActionBox', 'modActionStage', 'modActionStatus', 'modActionCounter', 'modActionGroup',
+  'modActionBackground', 'modActionSpeed', 'modActionScale', 'btnModActionPlay',
+  'btnModActionPrev', 'btnModActionNext', 'modActionMissing',
   'modSignFallback', 'modGrowthFallback',
   'modSignTreeBox', 'modSignTreeFallback', 'modSignTreeSign', 'modSignTree', 'modSignTreeHelp',
   'btnSignTreeKid', 'btnSignTreeYoung', 'btnSignTreeAdult', 'btnSignTreeSync', 'btnSignTreeOnly',
@@ -56,6 +59,7 @@ for (const id of [
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp',
   'modAreaProgress', 'modAreaProgressHelp', 'modPlanetBox',
   'modRegionThumbs', 'modRegionHelp',
+  'regionSceneDialog', 'regionSceneCanvas', 'regionSceneTitle', 'regionSceneCaption',
   'modRegionInitBox', 'modRegionInitHelp', 'btnModRegionInit',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
@@ -90,6 +94,18 @@ const V9_SIGN_STAGES = [
   { stage: 4, key: 'young', nameZh: '少年期', nameJa: '少年期', base: 3200 },
   { stage: 5, key: 'adult', nameZh: '成年期', nameJa: '成年期', base: 4200 },
 ];
+const V9_ACTION_GROUP_NAMES = {
+  idle: '待机', walk: '行走', run: '奔跑', happy: '开心', sleep: '睡眠',
+  attack: '攻击', train: '训练', dodge: '闪避', all: '全部 ROM 姿势',
+};
+const V9_ACTION_POSE_NAMES = {
+  idle1: '待机 1', idle2: '待机 2', walk1: '行走 1', walk2: '行走 2',
+  run1: '奔跑 1', run2: '奔跑 2', happy: '开心', attack: '攻击',
+  train1: '训练 1', train2: '训练 2', dodge: '闪避', sleep: '睡眠',
+};
+const V9_MISSING_ACTION_NAMES = {
+  jump: '跳跃', cry: '哭泣', angry: '生气', eat: '进食', sick: '生病', back: '背面', blink: '眨眼',
+};
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -113,6 +129,11 @@ const state = {
   modifierPreviewSeq: 0,
   modifierColorSeq: 0,
   modifierRegionSeq: 0,
+  modifierSceneCache: null,
+  modifierScenePromise: null,
+  modifierSceneError: null,
+  modifierSceneEpoch: 0,
+  modifierSceneAtlasSeq: 0,
   modifierSignTreeSeq: 0,
   modifierSignTreeSign: 0,
   modifierGrowthPlanSeq: 0,
@@ -121,6 +142,23 @@ const state = {
   modifierGrowthTarget: 0,
   modifierGrowthPlanning: false,
   modifierGrowthPlanError: null,
+  modifierActionInfo: null,
+  modifierActionInfoBody: null,
+  modifierActionFrames: null,
+  modifierActionFramesKey: '',
+  modifierActionFrameCanvases: null,
+  modifierActionRefreshSeq: 0,
+  modifierActionLoading: false,
+  modifierActionError: null,
+  modifierActionGroupKey: 'idle',
+  modifierActionIndex: 0,
+  modifierActionPlaying: false,
+  modifierActionTimer: null,
+  modifierActionSpeed: 1,
+  modifierActionScale: 1,
+  modifierActionBackground: 'transparent',
+  modifierActionBackgroundCanvas: null,
+  modifierActionBackgroundKey: '',
   modifierSeq: 0,
   modifierPending: new Map(),
   saveSeq: 0,
@@ -556,7 +594,11 @@ function selectSettingsTab(name, persist = true) {
   if (persist) {
     try { localStorage.setItem(SETTINGS_TAB_KEY, name); } catch (_) { /* ignore */ }
   }
-  if (name === 'look') void renderModifierAppearancePreview();
+  if (name !== 'look') stopModifierActionPlayback();
+  if (name === 'look') {
+    void renderModifierAppearancePreview();
+    maybeRefreshModifierActionPreview();
+  }
   if (name === 'sign') updateV9SignHint();
   if (name === 'growth' && state.modifierInfo) {
     void renderModifierSignTree(state.modifierInfo, state.modifierBusy);
@@ -667,6 +709,12 @@ function teardownWorker() {
   state.previousStats = null;
   state.measuredSpeed = null;
   state.modifierInfo = null;
+  state.modifierSceneEpoch++;
+  state.modifierSceneCache = null;
+  state.modifierScenePromise = null;
+  state.modifierSceneError = null;
+  state.modifierSceneAtlasSeq++;
+  resetModifierActionState();
   setLocalArtProvider(null);
   audio.setNote(0);
   releaseAllInputs();
@@ -2002,7 +2050,10 @@ function renderModifierGrowth(info) {
 function updateModifierRegionSelection() {
   const value = String(dom.modField.value);
   for (const card of dom.modRegionThumbs.querySelectorAll('[data-region-id]')) {
-    card.classList.toggle('selected', card.dataset.regionId === value);
+    const selected = card.dataset.regionId === value;
+    card.classList.toggle('selected', selected);
+    const button = card.querySelector('.modifier-scene-select');
+    if (button) button.setAttribute('aria-pressed', String(selected));
   }
 }
 
@@ -2035,6 +2086,65 @@ function renderModifierRegionInitialization(info, busy) {
   }
 }
 
+function modifierSceneBadge(text, kind) {
+  const badge = document.createElement('span');
+  badge.className = `modifier-scene-badge ${kind}`;
+  badge.textContent = text;
+  return badge;
+}
+
+function getModifierScenes() {
+  if (state.modifierSceneCache) return Promise.resolve(state.modifierSceneCache);
+  if (state.modifierScenePromise) return state.modifierScenePromise;
+  const epoch = state.modifierSceneEpoch;
+  state.modifierSceneError = null;
+  state.modifierScenePromise = requestWorkerArt({ type: 'art-region-scenes' }, 60000)
+    .then((result) => {
+      if (epoch !== state.modifierSceneEpoch) throw new Error('区域场景已失效');
+      if (!result?.supported || !Array.isArray(result.regions)) {
+        throw new Error('当前 ROM 没有可用的 V9 区域场景');
+      }
+      state.modifierSceneCache = result.regions;
+      state.modifierScenePromise = null;
+      return result.regions;
+    })
+    .catch((error) => {
+      if (epoch === state.modifierSceneEpoch) {
+        state.modifierScenePromise = null;
+        state.modifierSceneError = error?.message || String(error);
+      }
+      throw error;
+    });
+  return state.modifierScenePromise;
+}
+
+async function openModifierSceneAtlas(scene) {
+  if (!scene || scene.status !== 'available' || !scene.preview) return;
+  const seq = ++state.modifierSceneAtlasSeq;
+  dom.regionSceneTitle.textContent = `${scene.id}. ${scene.name} · 完整背景图集`;
+  dom.regionSceneCanvas.hidden = true;
+  const context = dom.regionSceneCanvas.getContext('2d');
+  context.clearRect(0, 0, dom.regionSceneCanvas.width, dom.regionSceneCanvas.height);
+  dom.regionSceneCaption.textContent = '正在从本机 ROM 解码 512×512 背景图集…';
+  if (!dom.regionSceneDialog.open) dom.regionSceneDialog.showModal();
+  try {
+    const result = await requestWorkerArt({ type: 'art-region-atlas', regionId: scene.id }, 60000);
+    if (seq !== state.modifierSceneAtlasSeq) return;
+    if (!result?.atlas) throw new Error('该区域在当前 ROM 中没有可用背景图集');
+    paintArtView(dom.regionSceneCanvas, result.atlas);
+    dom.regionSceneCanvas.hidden = false;
+    const provenance = scene.provenance === 'custom-derived'
+      ? '这是 V9 ROM 内的重制图集（V2 系列素材），不是独立官方美术。'
+      : '这是原版 ROM 的图集。';
+    dom.regionSceneCaption.textContent =
+      `512×512 背景图集 · ${scene.name}。${provenance}这里只显示地形层；宠物、天气、互动场景与 HUD 由游戏运行时叠加，因此这不是实机截图。所有像素只在本机内存中解码，不上传、不写入存档。`;
+  } catch (error) {
+    if (seq !== state.modifierSceneAtlasSeq) return;
+    dom.regionSceneCanvas.hidden = true;
+    dom.regionSceneCaption.textContent = `背景图集解码失败：${error?.message || error}`;
+  }
+}
+
 async function renderModifierRegionThumbnails(info) {
   const seq = ++state.modifierRegionSeq;
   dom.modRegionThumbs.replaceChildren();
@@ -2044,39 +2154,113 @@ async function renderModifierRegionThumbnails(info) {
     return;
   }
   dom.modRegionHelp.hidden = false;
-  dom.modRegionHelp.textContent = '正在从本机 ROM 解码 11 个区域缩略图（离线）…';
+  dom.modRegionHelp.textContent = '正在从本机 ROM 解码区域背景图集（仅地形层，离线）…';
   try {
-    const regions = await regionThumbnails();
+    const scenes = await getModifierScenes();
     if (seq !== state.modifierRegionSeq) return;
     const enabled = !!info.field?.supported && !!info.pet?.alive && !state.modifierBusy;
-    for (const region of regions) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'modifier-region-card';
-      button.dataset.regionId = String(region.id);
-      button.disabled = !enabled;
-      button.title = `切换当前区域：${info.field?.names?.[region.id] || region.id}`;
-      button.setAttribute('aria-label', button.title);
-      const canvas = document.createElement('canvas');
-      paintArtView(canvas, region);
-      const text = document.createElement('span');
-      text.textContent = `${region.id}. ${info.field?.names?.[region.id] || region.id}`;
-      button.append(canvas, text);
-      button.addEventListener('click', () => {
+    const savedRegion = info.field?.value;
+    for (const scene of scenes) {
+      const id = scene.id;
+      const name = info.field?.names?.[id] || scene.name;
+      const card = document.createElement('article');
+      card.className = 'modifier-scene-card';
+      card.dataset.regionId = String(id);
+      card.dataset.status = scene.status;
+      if (scene.status !== 'available') card.classList.add('unavailable');
+      const select = document.createElement('button');
+      select.type = 'button';
+      select.className = 'modifier-scene-select';
+      select.disabled = !enabled;
+      select.title = `切换当前区域：${name}`;
+      select.setAttribute('aria-label', select.title);
+      if (scene.preview) {
+        const canvas = document.createElement('canvas');
+        paintArtView(canvas, scene.preview);
+        select.append(canvas);
+      } else {
+        const missing = document.createElement('span');
+        missing.className = 'modifier-scene-missing';
+        const headline = document.createElement('strong');
+        headline.textContent = '无可用背景';
+        const detail = document.createElement('span');
+        detail.textContent = '该区域在此 ROM 中只有占位图；仍可切换用于成长路线。';
+        missing.append(headline, detail);
+        select.append(missing);
+      }
+      const title = document.createElement('span');
+      title.className = 'modifier-scene-name';
+      title.textContent = `${id}. ${name}`;
+      select.append(title);
+      select.addEventListener('click', () => {
         if (state.modifierBusy || !info.field?.supported || !info.pet?.alive) return;
-        const changed = dom.modField.value !== String(region.id);
-        dom.modField.value = String(region.id);
+        const changed = dom.modField.value !== String(id);
+        dom.modField.value = String(id);
         applyModifierFieldMapping();
         updateModifierRegionSelection();
         if (changed) markModifierAdvancedDirty();
       });
-      dom.modRegionThumbs.append(button);
+      card.append(select);
+
+      const badges = document.createElement('div');
+      badges.className = 'modifier-scene-badges';
+      if (id === savedRegion) badges.append(modifierSceneBadge('当前存档区域', 'current'));
+      if (scene.status !== 'available') {
+        badges.append(modifierSceneBadge('无可用背景', 'missing'));
+      } else if (scene.provenance === 'custom-derived') {
+        badges.append(modifierSceneBadge('ROM 内重制背景', 'custom'));
+      } else {
+        badges.append(modifierSceneBadge('原版背景', 'native'));
+      }
+      card.append(badges);
+
+      const meta = document.createElement('div');
+      meta.className = 'modifier-scene-meta';
+      const dnaCount = info.cells?.counts?.find((entry) => entry.id === id)?.count ?? 0;
+      const dnaText = document.createElement('span');
+      dnaText.textContent = `区域DNA ${dnaCount}`;
+      const regionState = info.regions?.find((entry) => entry.id === id);
+      const progressText = document.createElement('span');
+      progressText.textContent = regionState?.writes
+        ? `到访 ${regionState.visits} · 成熟度 ${regionState.maturity}`
+        : '原版区域 · 无独立到访/成熟度';
+      meta.append(dnaText, progressText);
+      card.append(meta);
+
+      const growth = Array.isArray(info.regionGrowth) ? info.regionGrowth[id] : null;
+      if (growth) {
+        const route = document.createElement('p');
+        route.className = 'modifier-scene-route';
+        if (!growth.switchable || !growth.supported) {
+          route.textContent = '该区域的成长路线暂时无法预测。';
+        } else if (growth.next) {
+          route.textContent =
+            `若选此区域，下次成长：${modifierCharacterName(info, growth.next.id)} · ${V9_GROWTH_ROUTE_NAMES[growth.next.route] || growth.next.route}`
+            + (growth.rare?.potential ? '（可能受稀有分支影响）' : '');
+        } else {
+          route.textContent = '当前已成年，没有下一次成长。';
+        }
+        card.append(route);
+      }
+
+      const full = document.createElement('button');
+      full.type = 'button';
+      full.className = 'secondary small modifier-scene-full-button';
+      full.textContent = '完整地图预览';
+      full.disabled = scene.status !== 'available' || !scene.preview;
+      full.addEventListener('click', () => { void openModifierSceneAtlas(scene); });
+      card.append(full);
+      dom.modRegionThumbs.append(card);
     }
     updateModifierRegionSelection();
-    dom.modRegionHelp.textContent = '缩略图读取自本机 ROM 的 11 区域 DNA 图标表：Star Forest 是 ROM 自带的 512×256 场景图，其余为区域图标。新区完整背景仍复用原版槽位，本工具不伪造官方背景。点选缩略图可切换当前区域，应用前不会写入。';
-  } catch (_) {
+    dom.modRegionHelp.textContent =
+      '场景图读取自本机 ROM 的 512×512 背景图集；卡片上的 128×128 是地形层预览，不含宠物、天气、场景互动与 HUD，不是实机截图。'
+      + 'Tropical、Glacier、Forest 使用原版图集；Sakura 至 Future City 是 V9 ROM 内的重制图集，不是独立官方美术。'
+      + 'Land、Water、Sky 在此 V9 ROM 中只有单色占位背景，实机会显示异常，因此标记为“无可用背景”，不能用其他区域冒充。'
+      + '点选场景可切换当前区域，应用前不会写入；完整地图只在本机内存解码，不上传也不保存。';
+  } catch (error) {
     if (seq !== state.modifierRegionSeq) return;
-    dom.modRegionHelp.textContent = '当前 ROM 或本机浏览器无法解码区域缩略图；区域文字选择仍可正常使用。';
+    dom.modRegionHelp.textContent = `当前 ROM 或本机浏览器无法解码区域背景图集（${error?.message || error}）；区域文字选择仍可正常使用。`;
   }
 }
 
@@ -2280,6 +2464,370 @@ async function renderModifierAppearancePreview() {
   }
 }
 
+function modifierLookPanelVisible() {
+  const panel = dom.settingsDialog?.querySelector('[data-settings-panel="look"]');
+  return !!panel && !panel.hidden;
+}
+
+function stopModifierActionPlayback() {
+  if (state.modifierActionTimer !== null) {
+    clearInterval(state.modifierActionTimer);
+    state.modifierActionTimer = null;
+  }
+  state.modifierActionPlaying = false;
+}
+
+function resetModifierActionState() {
+  stopModifierActionPlayback();
+  state.modifierActionRefreshSeq++;
+  state.modifierActionInfo = null;
+  state.modifierActionInfoBody = null;
+  state.modifierActionFrames = null;
+  state.modifierActionFramesKey = '';
+  state.modifierActionFrameCanvases = null;
+  state.modifierActionLoading = false;
+  state.modifierActionError = null;
+  state.modifierActionGroupKey = 'idle';
+  state.modifierActionIndex = 0;
+  state.modifierActionBackground = 'transparent';
+  state.modifierActionBackgroundCanvas = null;
+  state.modifierActionBackgroundKey = '';
+}
+
+function clearModifierActionUI() {
+  dom.modActionStatus.textContent = '当前存档没有可预览的角色。';
+  dom.modActionCounter.textContent = '';
+  dom.modActionGroup.replaceChildren();
+  dom.modActionGroup.dataset.signature = '';
+  dom.modActionBackground.replaceChildren(new Option('透明背景', 'transparent'));
+  dom.modActionBackground.value = 'transparent';
+  dom.modActionMissing.replaceChildren();
+  dom.modActionScale.value = String(state.modifierActionScale);
+  dom.modActionSpeed.value = String(state.modifierActionSpeed);
+  for (const control of [
+    dom.modActionGroup, dom.modActionBackground, dom.modActionSpeed, dom.modActionScale,
+    dom.btnModActionPlay, dom.btnModActionPrev, dom.btnModActionNext,
+  ]) control.disabled = true;
+  dom.btnModActionPlay.textContent = '播放';
+  const context = dom.modActionStage.getContext('2d');
+  context.clearRect(0, 0, dom.modActionStage.width, dom.modActionStage.height);
+}
+
+function modifierActionBackgroundCanvas() {
+  if (state.modifierActionBackground === 'transparent') return null;
+  const id = Number(state.modifierActionBackground);
+  const scene = state.modifierSceneCache?.find((entry) => entry.id === id);
+  if (!scene?.preview || scene.status !== 'available') return null;
+  if (state.modifierActionBackgroundCanvas &&
+      state.modifierActionBackgroundKey === String(state.modifierActionBackground)) {
+    return state.modifierActionBackgroundCanvas;
+  }
+  const canvas = document.createElement('canvas');
+  paintArtView(canvas, scene.preview);
+  state.modifierActionBackgroundCanvas = canvas;
+  state.modifierActionBackgroundKey = String(state.modifierActionBackground);
+  return canvas;
+}
+
+function paintModifierActionStage() {
+  const context = dom.modActionStage.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  context.clearRect(0, 0, dom.modActionStage.width, dom.modActionStage.height);
+  const background = modifierActionBackgroundCanvas();
+  if (background) context.drawImage(background, 0, 0, 128, 128);
+  const frames = state.modifierActionFrames;
+  const canvas = state.modifierActionFrameCanvases?.[state.modifierActionIndex];
+  if (frames?.supported && canvas) {
+    const scale = Math.min(1, 120 / canvas.width, 120 / canvas.height);
+    const width = Math.max(1, Math.round(canvas.width * scale));
+    const height = Math.max(1, Math.round(canvas.height * scale));
+    const x = Math.floor((128 - width) / 2);
+    const y = 128 - height - 3;
+    context.drawImage(canvas, x, y, width, height);
+  }
+}
+
+function updateModifierActionCounter() {
+  const frames = state.modifierActionFrames;
+  if (!frames?.supported || !Array.isArray(frames.frames) || !frames.frames.length) {
+    dom.modActionCounter.textContent = '';
+    return;
+  }
+  const index = Math.min(Math.max(0, state.modifierActionIndex), frames.frames.length - 1);
+  const frame = frames.frames[index];
+  const groupName = V9_ACTION_GROUP_NAMES[state.modifierActionGroupKey] || state.modifierActionGroupKey;
+  const poseName = V9_ACTION_POSE_NAMES[frame.label] || frame.label;
+  let text = `姿势 ${index + 1}/${frames.frames.length} · ${groupName}轮换 · ROM 动作 ${frame.action}（${poseName}） · ${frame.layerCount} 个真实图层`;
+  if (frames.frames.length > 1) {
+    text += ` · ${state.modifierActionPlaying ? '预览播放中' : '已暂停'} · 节奏 ${state.modifierActionSpeed}×（本工具设定）`;
+  } else {
+    text += ' · 单一真实姿势';
+  }
+  dom.modActionCounter.textContent = text;
+}
+
+function updateModifierActionUI() {
+  const actionInfo = state.modifierActionInfo;
+  const supported = !!actionInfo?.supported;
+  const frames = state.modifierActionFrames;
+  const frameCount = frames?.frames?.length || 0;
+  const loading = state.modifierActionLoading;
+  const busy = state.modifierBusy;
+
+  if (!supported) {
+    if (dom.modActionGroup.options.length) dom.modActionGroup.replaceChildren();
+    dom.modActionGroup.dataset.signature = '';
+  } else {
+    const signature = actionInfo.groups
+      .map((group) => `${group.key}:${group.actions.join(',')}`).join(';');
+    if (dom.modActionGroup.dataset.signature !== signature) {
+      dom.modActionGroup.replaceChildren();
+      for (const group of actionInfo.groups) {
+        const label = V9_ACTION_GROUP_NAMES[group.key] || group.key;
+        const option = new Option(
+          group.actions.length
+            ? `${label}（${group.actions.length} 个真实姿势）`
+            : `${label}（ROM 无可用动作）`,
+          group.key,
+        );
+        option.disabled = group.actions.length === 0;
+        dom.modActionGroup.append(option);
+      }
+      dom.modActionGroup.dataset.signature = signature;
+    }
+    if ([...dom.modActionGroup.options].some((option) => option.value === state.modifierActionGroupKey && !option.disabled)) {
+      dom.modActionGroup.value = state.modifierActionGroupKey;
+    }
+  }
+
+  dom.modActionMissing.replaceChildren();
+  if (Array.isArray(actionInfo?.missingRequested) && actionInfo.missingRequested.length) {
+    const prefix = document.createElement('span');
+    prefix.className = 'modifier-action-missing-label';
+    prefix.textContent = 'ROM 未提供命名动作：';
+    dom.modActionMissing.append(prefix);
+    for (const key of actionInfo.missingRequested) {
+      const chip = document.createElement('span');
+      chip.className = 'modifier-action-chip';
+      chip.textContent = V9_MISSING_ACTION_NAMES[key] || key;
+      chip.title = 'ROM 动作表没有这个命名动作；不会用其他姿势冒充';
+      chip.setAttribute('aria-disabled', 'true');
+      dom.modActionMissing.append(chip);
+    }
+    const suffix = document.createElement('span');
+    suffix.className = 'modifier-action-missing-label';
+    suffix.textContent = '（以上不会用其他动作替代）';
+    dom.modActionMissing.append(suffix);
+  }
+
+  let status = '';
+  if (!state.modifierInfo) status = '当前存档没有可预览的角色。';
+  else if (state.modifierActionError) status = `动作预览失败：${state.modifierActionError}`;
+  else if (!actionInfo) status = loading ? '正在读取角色动作…' : '选择角色后可预览真实 ROM 动作。';
+  else if (!actionInfo.supported) status = `暂不支持动作预览：${actionInfo.reason}`;
+  else if (loading || !frames) status = '正在从本机 ROM 解码真实动作姿势…';
+  else {
+    const kind = actionInfo.kind === 'sign-adult'
+      ? '成年星座形态 · 固定星座配色'
+      : '普通角色 · 身体颜色跟随上方表单';
+    status = `${modifierCharacterName(state.modifierInfo, actionInfo.bodyId)} · ${kind} · 大图姿势组 · 使用该姿势的原始眼睛与嘴巴图层`;
+  }
+  dom.modActionStatus.textContent = status;
+
+  const blocked = busy || loading;
+  dom.modActionGroup.disabled = blocked || !supported;
+  dom.modActionBackground.disabled = blocked || !supported;
+  dom.modActionSpeed.disabled = blocked || !supported || frameCount < 2;
+  dom.modActionScale.disabled = !supported;
+  const canStep = !blocked && supported && frameCount > 1;
+  dom.btnModActionPlay.disabled = !canStep;
+  dom.btnModActionPrev.disabled = !canStep;
+  dom.btnModActionNext.disabled = !canStep;
+  dom.btnModActionPlay.textContent = state.modifierActionPlaying ? '暂停' : '播放';
+  dom.modActionSpeed.value = String(state.modifierActionSpeed);
+  dom.modActionScale.value = String(state.modifierActionScale);
+  if ([...dom.modActionBackground.options].some((option) => option.value === state.modifierActionBackground)) {
+    dom.modActionBackground.value = state.modifierActionBackground;
+  }
+  const size = 128 * state.modifierActionScale;
+  dom.modActionStage.style.width = `${size}px`;
+  dom.modActionStage.style.height = `${size}px`;
+  updateModifierActionCounter();
+  paintModifierActionStage();
+}
+
+async function ensureModifierActionBackgroundOptions(info) {
+  let scenes = null;
+  if (info?.features?.v9) {
+    try {
+      scenes = state.modifierSceneCache || await getModifierScenes();
+    } catch (_) {
+      scenes = null;
+    }
+  }
+  dom.modActionBackground.replaceChildren(new Option('透明背景', 'transparent'));
+  if (Array.isArray(scenes)) {
+    for (const scene of scenes) {
+      const label = scene.status === 'available'
+        ? (scene.provenance === 'custom-derived' ? `${scene.name}（ROM 内重制背景）` : scene.name)
+        : `${scene.name}（无可用背景）`;
+      const option = new Option(label, String(scene.id));
+      option.disabled = scene.status !== 'available';
+      dom.modActionBackground.append(option);
+    }
+  }
+  const available = [...dom.modActionBackground.options]
+    .some((option) => option.value === state.modifierActionBackground && !option.disabled);
+  if (!available) {
+    state.modifierActionBackground = 'transparent';
+    state.modifierActionBackgroundCanvas = null;
+    state.modifierActionBackgroundKey = '';
+  }
+  dom.modActionBackground.value = state.modifierActionBackground;
+}
+
+async function refreshModifierActionPreview() {
+  const info = state.modifierInfo;
+  const body = parseModifierCharacterValue(dom.modChar.value);
+  const color = Number(dom.modColor.value);
+  if (!info || !info.pet?.alive || !body || !Number.isInteger(color)) {
+    resetModifierActionState();
+    clearModifierActionUI();
+    return;
+  }
+  if (state.modifierBusy) return;
+  stopModifierActionPlayback();
+  const token = ++state.modifierActionRefreshSeq;
+  const stale = () => token !== state.modifierActionRefreshSeq ||
+    state.modifierInfo !== info || state.modifierBusy;
+  state.modifierActionError = null;
+  let actionInfo = state.modifierActionInfo && state.modifierActionInfoBody === body.id
+    ? state.modifierActionInfo : null;
+  if (!actionInfo) {
+    state.modifierActionInfo = null;
+    state.modifierActionInfoBody = body.id;
+    state.modifierActionFrames = null;
+    state.modifierActionFramesKey = '';
+    state.modifierActionFrameCanvases = null;
+    state.modifierActionIndex = 0;
+    state.modifierActionLoading = true;
+    updateModifierActionUI();
+    try {
+      actionInfo = await requestWorkerArt({ type: 'art-action-info', bodyId: body.id }, 60000);
+    } catch (error) {
+      if (stale()) return;
+      state.modifierActionLoading = false;
+      state.modifierActionError = error?.message || String(error);
+      updateModifierActionUI();
+      return;
+    }
+    if (stale()) return;
+    state.modifierActionInfo = actionInfo;
+  }
+  if (!actionInfo?.supported) {
+    state.modifierActionLoading = false;
+    state.modifierActionFrames = null;
+    state.modifierActionFramesKey = '';
+    state.modifierActionFrameCanvases = null;
+    updateModifierActionUI();
+    return;
+  }
+  let group = actionInfo.groups.find((entry) => entry.key === state.modifierActionGroupKey && entry.actions.length);
+  if (!group) {
+    group = actionInfo.groups.find((entry) => entry.key === 'idle' && entry.actions.length) ||
+      actionInfo.groups.find((entry) => entry.actions.length);
+  }
+  if (!group) {
+    state.modifierActionLoading = false;
+    state.modifierActionFrames = null;
+    state.modifierActionFramesKey = '';
+    state.modifierActionFrameCanvases = null;
+    state.modifierActionError = '当前角色没有可轮换的真实姿势组。';
+    updateModifierActionUI();
+    return;
+  }
+  state.modifierActionGroupKey = group.key;
+  const actions = group.actions;
+  const framesKey = `${body.id}|${color}|${actions.join(',')}`;
+  let frames = state.modifierActionFrames && state.modifierActionFramesKey === framesKey
+    ? state.modifierActionFrames : null;
+  if (!frames) {
+    state.modifierActionLoading = true;
+    state.modifierActionError = null;
+    state.modifierActionFrames = null;
+    state.modifierActionFramesKey = '';
+    state.modifierActionFrameCanvases = null;
+    state.modifierActionIndex = 0;
+    updateModifierActionUI();
+    try {
+      const result = await requestWorkerArt({
+        type: 'art-action-frames', bodyId: body.id, actions, color,
+      }, 60000);
+      if (stale()) return;
+      frames = result;
+    } catch (error) {
+      if (stale()) return;
+      state.modifierActionLoading = false;
+      state.modifierActionError = error?.message || String(error);
+      updateModifierActionUI();
+      return;
+    }
+    if (!frames?.supported) {
+      state.modifierActionLoading = false;
+      state.modifierActionError = frames?.reason || '当前角色没有可用的真实动作姿势。';
+      updateModifierActionUI();
+      return;
+    }
+    state.modifierActionFrames = frames;
+    state.modifierActionFramesKey = framesKey;
+    state.modifierActionIndex = 0;
+    state.modifierActionFrameCanvases = frames.frames.map((frame) => {
+      const canvas = document.createElement('canvas');
+      paintArtView(canvas, frame);
+      return canvas;
+    });
+  }
+  await ensureModifierActionBackgroundOptions(info);
+  if (stale()) return;
+  state.modifierActionLoading = false;
+  updateModifierActionUI();
+}
+
+function maybeRefreshModifierActionPreview() {
+  if (!modifierLookPanelVisible()) {
+    stopModifierActionPlayback();
+    return;
+  }
+  if (!state.modifierInfo || state.modifierBusy || !dom.modChar.value) return;
+  void refreshModifierActionPreview();
+}
+
+function advanceModifierActionFrame(delta) {
+  const frames = state.modifierActionFrames;
+  if (!frames?.supported || !Array.isArray(frames.frames) || frames.frames.length < 2) return;
+  state.modifierActionIndex =
+    (state.modifierActionIndex + delta + frames.frames.length) % frames.frames.length;
+  updateModifierActionCounter();
+  paintModifierActionStage();
+}
+
+function startModifierActionPlayback() {
+  const frames = state.modifierActionFrames;
+  if (!frames?.supported || !Array.isArray(frames.frames) || frames.frames.length < 2) return;
+  stopModifierActionPlayback();
+  state.modifierActionPlaying = true;
+  const interval = Math.max(100, Math.round(520 / Math.max(0.25, state.modifierActionSpeed)));
+  state.modifierActionTimer = setInterval(() => {
+    if (!modifierLookPanelVisible() || state.modifierBusy || !state.modifierActionFrames) {
+      stopModifierActionPlayback();
+      updateModifierActionUI();
+      return;
+    }
+    advanceModifierActionFrame(1);
+  }, interval);
+  updateModifierActionUI();
+}
+
 async function renderModifierColorSwatches(info) {
   const seq = ++state.modifierColorSeq;
   if (!info || !dom.modColorSwatches) return;
@@ -2308,6 +2856,7 @@ async function renderModifierColorSwatches(info) {
       for (const child of dom.modColorSwatches.children) child.classList.toggle('selected', child === button);
       markModifierAdvancedDirty();
       void renderModifierAppearancePreview();
+      void maybeRefreshModifierActionPreview();
     });
     dom.modColorSwatches.append(button);
   }
@@ -2349,6 +2898,9 @@ function handleModifierAdvancedEdit(event) {
     void renderModifierAppearancePreview();
   } else if (event.target === dom.modField) {
     void renderModifierAppearancePreview();
+  }
+  if (event.type === 'change' && (event.target === dom.modChar || event.target === dom.modColor)) {
+    void maybeRefreshModifierActionPreview();
   }
 }
 
@@ -2418,6 +2970,8 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modGrowthPlan.replaceChildren();
     dom.modGrowthPlanStatus.textContent = '';
     updateModifierGrowthPlanButtons();
+    resetModifierActionState();
+    clearModifierActionUI();
     dom.modMissionsHelp.textContent = '没有可用的任务数据。';
     dom.btnModCareFill.disabled = true;
     dom.btnModBookAll.disabled = true;
@@ -2697,6 +3251,7 @@ function renderModifierAdvancedInfo(info, busy) {
   }
   void renderModifierColorSwatches(info);
   void renderModifierAppearancePreview();
+  maybeRefreshModifierActionPreview();
   dom.btnModAdvancedApply.disabled = busy;
   syncModifierDraftUI();
 }
@@ -2704,6 +3259,7 @@ function renderModifierAdvancedInfo(info, busy) {
 function renderModifierInfo() {
   const info = state.modifierInfo;
   const busy = state.modifierBusy;
+  if (busy || !info) stopModifierActionPlayback();
   const controls = dom.settingsDialog.querySelectorAll('button, input, select');
   for (const control of controls) {
     if (control.hasAttribute('data-close')) continue;
@@ -4111,6 +4667,15 @@ function bindDialogs() {
       resolve(false);
     }
   });
+  dom.regionSceneDialog.addEventListener('close', () => {
+    state.modifierSceneAtlasSeq++;
+    const context = dom.regionSceneCanvas.getContext('2d');
+    context.clearRect(0, 0, dom.regionSceneCanvas.width, dom.regionSceneCanvas.height);
+    dom.regionSceneCanvas.hidden = true;
+  });
+  dom.settingsDialog.addEventListener('close', () => {
+    stopModifierActionPlayback();
+  });
   dom.btnConfirmOk.addEventListener('click', () => {
     const resolve = state.confirmResolve;
     state.confirmResolve = null;
@@ -4282,6 +4847,50 @@ function bindAppEvents() {
       return;
     }
     void requestModifierGrowthPlan();
+  });
+  dom.modActionGroup.addEventListener('change', () => {
+    const value = dom.modActionGroup.value;
+    if (!value) return;
+    state.modifierActionGroupKey = value;
+    stopModifierActionPlayback();
+    void refreshModifierActionPreview();
+  });
+  dom.modActionBackground.addEventListener('change', () => {
+    state.modifierActionBackground = dom.modActionBackground.value || 'transparent';
+    state.modifierActionBackgroundKey = '';
+    updateModifierActionUI();
+  });
+  dom.modActionSpeed.addEventListener('change', () => {
+    const value = Number(dom.modActionSpeed.value);
+    if (![0.5, 1, 2].includes(value)) return;
+    const wasPlaying = state.modifierActionPlaying;
+    state.modifierActionSpeed = value;
+    if (wasPlaying) startModifierActionPlayback();
+    else updateModifierActionUI();
+  });
+  dom.modActionScale.addEventListener('change', () => {
+    const value = Number(dom.modActionScale.value);
+    if (![1, 2, 3].includes(value)) return;
+    state.modifierActionScale = value;
+    updateModifierActionUI();
+  });
+  dom.btnModActionPlay.addEventListener('click', () => {
+    if (state.modifierActionPlaying) {
+      stopModifierActionPlayback();
+      updateModifierActionUI();
+    } else {
+      startModifierActionPlayback();
+    }
+  });
+  dom.btnModActionPrev.addEventListener('click', () => {
+    stopModifierActionPlayback();
+    advanceModifierActionFrame(-1);
+    updateModifierActionUI();
+  });
+  dom.btnModActionNext.addEventListener('click', () => {
+    stopModifierActionPlayback();
+    advanceModifierActionFrame(1);
+    updateModifierActionUI();
   });
   dom.btnReplaceRom.addEventListener('click', () => {
     dom.settingsDialog.close();

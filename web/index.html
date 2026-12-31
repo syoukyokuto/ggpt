@@ -333,6 +333,50 @@
             <p class="setting-help" id="modAppearanceHelp">外观修改会先验证外观重建代码；未知代码不会被打补丁，也不会阻止安全地改写其他字段。</p>
             <p class="setting-help">嘴巴属于角色精灵本身，存档没有独立的嘴巴字段；外观由角色、眼睛、颜色、阶段和年龄修改。V9 星座形态使用 ROM 自带的固定立绘和配色。修改角色会同步更新角色自己的 Tama File。</p>
           </section>
+          <section class="settings-section" id="modActionBox">
+            <h3>动作预览 · 真实 ROM 姿势层</h3>
+            <div class="modifier-action-panel">
+              <div class="modifier-action-stage-wrap">
+                <div class="modifier-action-stage-frame">
+                  <canvas id="modActionStage" width="128" height="128" aria-label="角色动作预览"></canvas>
+                </div>
+                <div class="modifier-action-stage-info">
+                  <p class="setting-help" id="modActionStatus" aria-live="polite">正在读取角色动作…</p>
+                  <p class="modifier-action-counter" id="modActionCounter"></p>
+                </div>
+              </div>
+              <div class="modifier-grid modifier-action-controls">
+                <label class="modifier-field" for="modActionGroup">动作组（真实姿势轮换）
+                  <select id="modActionGroup" data-ui-only></select>
+                </label>
+                <label class="modifier-field" for="modActionBackground">预览背景
+                  <select id="modActionBackground" data-ui-only></select>
+                </label>
+                <label class="modifier-field" for="modActionSpeed">播放速度（预览设定）
+                  <select id="modActionSpeed" data-ui-only>
+                    <option value="0.5">0.5×</option>
+                    <option value="1">1×</option>
+                    <option value="2">2×</option>
+                  </select>
+                </label>
+                <label class="modifier-field" for="modActionScale">显示大小
+                  <select id="modActionScale" data-ui-only>
+                    <option value="1">原始 128</option>
+                    <option value="2">放大 2×</option>
+                    <option value="3">放大 3×</option>
+                  </select>
+                </label>
+              </div>
+              <div class="inline-actions modifier-action-buttons">
+                <button id="btnModActionPlay" class="primary small" type="button">播放</button>
+                <button id="btnModActionPrev" class="secondary small" type="button">上一姿势</button>
+                <button id="btnModActionNext" class="secondary small" type="button">下一姿势</button>
+              </div>
+              <div id="modActionMissing" class="modifier-action-missing"></div>
+              <p class="setting-help">这里的角色图层来自本机 ROM。动作表没有保存时长、循环或状态机，所以“播放”只是按本工具定义的节奏轮换同一语义组的真实姿势，不是原版时序。背景合成使用 128×128 地形层预览和预览摆位，也不是完整实机画面。</p>
+              <p class="setting-help">动作语义名来自社区映射（Paramix Studio 1.7.8 的 BODY_POSE_MAP），并非固件字符串，只作选择参考。预览使用 64×64 大图姿势组，身体颜色跟随上方表单；眼睛与嘴巴使用角色在各姿势中的原始动作图层，上方“眼睛”选择不改变本预览。星座幼年/少年形态只有静态立绘，不提供动作播放。</p>
+            </div>
+          </section>
         </section>
 
         <section class="settings-panel" data-settings-panel="sign" id="settingsPanelSign">
@@ -368,8 +412,8 @@
               <p class="setting-help" id="modRegionInitHelp"></p>
               <button id="btnModRegionInit" class="secondary small" type="button" hidden>安全修复区域初始化标记</button>
             </div>
-            <div id="modRegionThumbs" class="modifier-region-thumbs"></div>
-            <p class="setting-help" id="modRegionHelp">正在从本机 ROM 读取 11 个区域缩略图…</p>
+            <div id="modRegionThumbs" class="modifier-scene-grid"></div>
+            <p class="setting-help" id="modRegionHelp">正在从本机 ROM 解码区域背景图集（仅地形层，离线）…</p>
             <label class="modifier-field" for="modField">当前区域
               <select id="modField"></select>
             </label>
@@ -684,6 +728,23 @@
     <div class="modal-actions">
       <button class="secondary" type="button" data-close="confirmDialog">取消</button>
       <button class="danger" type="button" id="btnConfirmOk">确认</button>
+    </div>
+  </dialog>
+
+  <!-- V9 region map preview (decoded only from the local ROM) -->
+  <dialog id="regionSceneDialog" class="modal wide-modal region-scene-modal">
+    <div class="modal-head">
+      <div>
+        <div class="modal-kicker">本机 ROM · 仅地形层 · 不保存</div>
+        <h2 id="regionSceneTitle">区域背景图集</h2>
+      </div>
+      <button class="modal-close" type="button" data-close="regionSceneDialog" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="modifier-scene-full">
+        <canvas id="regionSceneCanvas" width="512" height="512"></canvas>
+      </div>
+      <p class="setting-help" id="regionSceneCaption"></p>
     </div>
   </dialog>
 

@@ -1,0 +1,103 @@
+// V9 region backdrop extraction checks.  Requires V9_ROM pointing at a local
+// H717 dump; no ROM bytes, palettes or derived images are stored in the repo.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { openRegionScenes } from '../web/region-scenes.js';
+
+const ROM = process.env.V9_ROM;
+if (!ROM) {
+  console.log('SKIP: set V9_ROM to a local V9 H717 dump to run region-scene checks');
+  process.exit(0);
+}
+const raw = fs.readFileSync(ROM);
+const flash = new Uint8Array(0x1000000);
+flash.set(raw.subarray(0x1D040, 0x1D040 + 0xFF0000));
+const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const scenes = openRegionScenes(flash);
+if (!scenes) throw Error('V9 region scenes were not recognized');
+if (scenes.catalog.length !== 11) throw Error('expected 11 region entries');
+const byId = new Map(scenes.catalog.map((entry) => [entry.id, entry]));
+const expected = [
+  ['Tropical', 0, 788, 1134, 'available', 'native'],
+  ['Glacier', 1, 821, 1148, 'available', 'native'],
+  ['Forest', 2, 755, 1120, 'available', 'native'],
+  ['Land', 3, 1626, 2284, 'unavailable', 'placeholder'],
+  ['Water', 4, 1635, 2291, 'unavailable', 'placeholder'],
+  ['Sky', 5, 1644, 2298, 'unavailable', 'placeholder'],
+  ['Sakura', 6, 789, 1132, 'available', 'custom-derived'],
+  ['Ocean', 7, 790, 1133, 'available', 'custom-derived'],
+  ['Star Forest', 8, 793, 1136, 'available', 'custom-derived'],
+  ['Snow Village', 9, 795, 1137, 'available', 'custom-derived'],
+  ['Future City', 10, 796, 1138, 'available', 'custom-derived'],
+];
+for (const [name, id, base, sprite, status, provenance] of expected) {
+  const entry = byId.get(id);
+  if (!entry || entry.name !== name || entry.baseComposite !== base ||
+      entry.mapSprite !== sprite || entry.status !== status || entry.provenance !== provenance) {
+    throw Error(`region ${id} metadata mismatch: ${JSON.stringify(entry)}`);
+  }
+}
+const beforeHash = sha(flash);
+const atlasHashes = new Set();
+const backdropHashes = new Set();
+for (const entry of scenes.catalog) {
+  if (entry.status !== 'available') {
+    if (scenes.decodeAtlas(entry.id) !== null || scenes.decodeBackdrop(entry.id) !== null) {
+      throw Error(`unavailable region ${entry.id} produced pixels`);
+    }
+    continue;
+  }
+  const atlas = scenes.decodeAtlas(entry.id);
+  const backdrop = scenes.decodeBackdrop(entry.id);
+  if (!atlas || atlas.width !== 512 || atlas.height !== 512 ||
+      atlas.rgba.length !== 512 * 512 * 4 || atlas.kind !== 'tile-atlas') {
+    throw Error(`bad atlas for region ${entry.id}`);
+  }
+  if (!backdrop || backdrop.width !== 128 || backdrop.height !== 128 ||
+      backdrop.rgba.length !== 128 * 128 * 4 || backdrop.kind !== 'terrain-preview' ||
+      backdrop.crop.join(',') !== '0,173,128,128') {
+    throw Error(`bad backdrop for region ${entry.id}`);
+  }
+  // The crop must be the documented rectangle of the full atlas.
+  for (let y = 0; y < 128; y++) {
+    const source = ((173 + y) * 512) * 4;
+    const target = y * 128 * 4;
+    for (let x = 0; x < 128 * 4; x++) {
+      if (backdrop.rgba[target + x] !== atlas.rgba[source + x]) {
+        throw Error(`backdrop crop mismatch region ${entry.id} row ${y}`);
+      }
+    }
+  }
+  // Reject a uniform placeholder masquerading as a usable scene.
+  let different = 0;
+  const first = atlas.rgba.subarray(0, 4);
+  for (let i = 4; i < atlas.rgba.length; i += 4 * 997) {
+    if (atlas.rgba[i] !== first[0] || atlas.rgba[i + 1] !== first[1] ||
+        atlas.rgba[i + 2] !== first[2]) different++;
+  }
+  if (different < 50) throw Error(`available atlas ${entry.id} looks uniform`);
+  atlasHashes.add(sha(atlas.rgba));
+  backdropHashes.add(sha(backdrop.rgba));
+  // Repeat decoding must be deterministic.
+  if (sha(scenes.decodeAtlas(entry.id).rgba) !== sha(atlas.rgba)) {
+    throw Error(`non-deterministic atlas ${entry.id}`);
+  }
+}
+if (atlasHashes.size !== 8 || backdropHashes.size !== 8) {
+  throw Error(`expected 8 distinct atlases and 8 distinct previews, got ${atlasHashes.size}/${backdropHashes.size}`);
+}
+if (sha(flash) !== beforeHash) throw Error('scene extraction mutated the flash image');
+let unknownThrew = false;
+try { scenes.decodeAtlas(999); } catch (_) { unknownThrew = true; }
+if (!unknownThrew) throw Error('unknown region should throw');
+
+// Fingerprint failures must fail closed instead of displaying wrong scenes.
+const corruptedDna = new Uint8Array(flash);
+corruptedDna[0x103000] ^= 0xFF;
+if (openRegionScenes(corruptedDna) !== null) throw Error('corrupted DNA fingerprint was accepted');
+// The map-chain fingerprint is covered by invalid flash below.
+const zeros = new Uint8Array(0x1000000);
+if (openRegionScenes(zeros) !== null) throw Error('zero image was accepted');
+if (openRegionScenes(flash.subarray(0, 0x100000)) !== null) throw Error('truncated flash was accepted');
+
+console.log('V9 region scene tests OK: 8/11 usable atlases, 3 unavailable, crop + fingerprints verified');
