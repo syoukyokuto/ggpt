@@ -259,4 +259,59 @@ function makePage(stage, options = {}) {
   expect(unsupported.supported, false, 'missing table disables prediction');
 }
 
+// The V9 timer comparison is signed: bit 31 set is below the positive
+// threshold, not a huge positive timer.
+for (const [timer, below] of [
+  [0, true], [0x189BF, true], [0x189C0, false], [0x7FFFFFFF, false],
+  [0x80000000, true], [0xFFFFFFFF, true],
+]) {
+  const result = predictV9Growth(makePage(3, { food: 12, sign: 5, timer }), tables);
+  expect(result.next.id, below ? 3204 : 4017, `signed timer ${timer.toString(16)}`);
+  expect(result.timer.reached, !below, `timer reached flag ${timer.toString(16)}`);
+  const timerCondition = result.conditions.find((entry) => entry.key === 'timer');
+  expect(timerCondition.status, below ? 'ok' : 'fail', `timer condition ${timer.toString(16)}`);
+}
+
+// Pending old DNA ids are normalised by the majority helper before counting.
+{
+  const pending = makePage(2, { cells: [0, 0, 0, 0], group: true, sign: 5 });
+  pending[0xF0F] = 0;
+  expect(v9DnaMajority(pending), {
+    majority: 0, fields: [3, 4, 5], counts: [4, 0, 0], ids: [3, 3, 3, 3],
+  }, 'pending group-1 DNA normalisation');
+  const predicted = predictV9Growth(pending, tables);
+  expect(predicted.next, { stage: 3, id: 2204, route: 'sign' }, 'normalised majority allows signed Kid');
+  expect(predicted.current.normalizationPending, true, 'pending marker reported');
+  expect(predicted.conditions.find((entry) => entry.key === 'normalization').status, 'warn', 'normalisation condition');
+  expect(predicted.conditions.find((entry) => entry.key === 'dna').status, 'ok', 'normalised DNA condition');
+}
+
+// The rare adult override is conditional on a runtime planet field.  A tie or
+// empty recent-food window suppresses it, and the condition is explicit.
+{
+  const rare = predictV9Growth(makePage(4, { food: 12, special: true }), tables);
+  expect(rare.next.id, 4096, 'rare fields alone do not change the save-only prediction');
+  expect(rare.rare.potential, true, 'rare potential with unique diet');
+  expect(rare.rare.candidateId, 4112, 'rare candidate for group0 field0');
+  expect(rare.conditions.find((entry) => entry.key === 'rare').status, 'warn', 'rare condition warning');
+  const tiePage = makePage(4, { foodCount: 2, food: 12, special: true });
+  tiePage[0x144] = 13;
+  const tie = predictV9Growth(tiePage, tables);
+  expect(tie.current.diet, 3, 'rare tie diet');
+  expect(tie.rare.potential, false, 'tie suppresses rare override');
+  expect(tie.next.id, tables.adultG0[12], 'tie still uses the normal diet=3 branch');
+  expect(tie.conditions.find((entry) => entry.key === 'rare').status, 'ok', 'rare condition suppressed');
+}
+
+// The stage-2 majority failure is shown as a failing condition, not only as a
+// warning, and the stage-5 panel has no next-stage requirement.
+{
+  const failing = predictV9Growth(makePage(2, { cells: [0, 0, 0], sign: 5 }), tables);
+  expect(failing.conditions.find((entry) => entry.key === 'dna').status, 'fail', 'DNA condition failure');
+  const adult = predictV9Growth(makePage(5, { food: 12 }), tables);
+  if (!Array.isArray(adult.conditions) || adult.conditions.some((entry) => entry.status === 'fail')) {
+    throw Error('adult informational conditions should not fail');
+  }
+}
+
 console.log('V9 growth prediction OK: diet/care/DNA-majority, base Kid/Young/Adult, sign and extra-area routes');

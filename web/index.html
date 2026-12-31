@@ -453,15 +453,56 @@
         </section>
 
         <section class="settings-panel" data-settings-panel="growth" id="settingsPanelGrowth">
+          <p class="setting-help" id="modSignTreeFallback">未检测到 V9 星座成长结构；成长树仅适用于已确认的 V9 ROM。</p>
+          <section class="settings-section" id="modSignTreeBox" hidden>
+            <h3>星座成长树 · V9</h3>
+            <label class="modifier-field" for="modSignTreeSign">选择星座
+              <select id="modSignTreeSign" data-ui-only></select>
+            </label>
+            <div id="modSignTree" class="modifier-sign-tree"></div>
+            <div class="inline-actions modifier-sign-tree-stages">
+              <button id="btnSignTreeKid" class="secondary small" type="button">切换至幼年期</button>
+              <button id="btnSignTreeYoung" class="secondary small" type="button">切换至少年期</button>
+              <button id="btnSignTreeAdult" class="secondary small" type="button">切换至成年期</button>
+            </div>
+            <div class="inline-actions">
+              <button id="btnSignTreeSync" class="secondary small" type="button">同步当前身体与星座血统</button>
+              <button id="btnSignTreeOnly" class="secondary small" type="button">仅修改星座血统</button>
+              <button id="btnSignTreeClear" class="secondary small" type="button">清除星座血统</button>
+              <button id="btnSignTreeNextGen" class="secondary small" type="button">保留身体并设置下一代血统</button>
+              <button id="btnSignTreeRestore" class="secondary small" type="button">恢复修改前状态</button>
+            </div>
+            <p class="setting-help" id="modSignTreeHelp">星座形态来自本机 ROM。快捷操作只修改当前表单；“应用高级修改”后才写入，并先自动备份。</p>
+            <p class="setting-help">重要：成年星座形态（4200–4211）在游戏运行时会按当前身体重新同步星座血统；带有星座身体的幼年/少年形态在培育下一代时也会用当前身体的星座覆盖血统。保留身体修改下一代血统只对非星座身体可靠。若当前选中的是星座身体，相关操作会给出限制提示，不承诺永久生效。</p>
+          </section>
           <p class="setting-help" id="modGrowthFallback">未检测到 V9 成长表；成长预测仅适用于已确认的 V9 ROM。</p>
           <section class="settings-section" id="modGrowthBox" hidden>
             <h3>成长进化 · V9 固件规则</h3>
             <div class="modifier-pet" id="modGrowthCurrent">正在读取成长条件…</div>
             <p class="modifier-growth-next" id="modGrowthNext">正在预测下一阶段…</p>
+            <h4>当前成长条件</h4>
+            <div id="modGrowthConditions" class="modifier-condition-list" aria-live="polite"></div>
             <p class="setting-help" id="modGrowthInputs"></p>
             <div id="modGrowthWarnings"></div>
             <p class="setting-help" id="modGrowthTiming"></p>
             <p class="setting-help">预测只读取本地存档与 ROM 中的 V9 查表，不修改游戏。V9 的实际成长由固件事件触发；本工具不预测需要等待多久，也不把尚未经过自然成长实测的计时解释成小时数。</p>
+            <section class="modifier-growth-target" id="modGrowthTargetBox">
+              <h4>目标进化路线 · 下一次成长</h4>
+              <label class="modifier-field" for="modGrowthTarget">选择目标角色
+                <select id="modGrowthTarget" data-ui-only></select>
+              </label>
+              <div class="inline-actions modifier-growth-target-actions">
+                <button id="btnGrowthPlan" class="secondary small" type="button">分析目标路线</button>
+                <label class="modifier-check"><input id="modGrowthAllowTimer" type="checkbox" data-ui-only> 允许设置成长计时器（高级）</label>
+              </div>
+              <p class="setting-help">目标规划只处理下一次成长，并只修改达成条件所需的字段；不会替换当前角色、阶段、身体、眼睛、颜色或图鉴。每次写入前会自动保存并创建“修改前备份”。</p>
+              <p class="setting-help">“允许设置成长计时器”默认关闭。开启后，规划器可以在必要时调整成长计时器以避开或进入 4017 分支；计时器之后仍会随游戏进程变化，不承诺触发时间。</p>
+              <p class="setting-help" id="modGrowthPlanStatus" aria-live="polite"></p>
+              <div id="modGrowthPlan" class="modifier-growth-plan"></div>
+              <div class="inline-actions modifier-growth-target-actions">
+                <button id="btnGrowthApply" class="primary small" type="button" disabled>满足条件并应用</button>
+              </div>
+            </section>
           </section>
           <section class="settings-section">
             <h3>任务与养成记录</h3>

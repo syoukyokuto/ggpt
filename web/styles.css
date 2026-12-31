@@ -521,6 +521,43 @@ dialog.small-modal { width: min(92vw, 430px); }
 .modifier-details[open] { padding-bottom: 14px; }
 .modifier-growth-next { margin: 11px 0 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(109, 226, 255, .28); background: rgba(21, 125, 160, .12); color: #d9f8ff; font-size: 12px; font-weight: 600; line-height: 1.6; }
 .modifier-growth-warning { margin: 8px 0 0; padding: 9px 11px; border-radius: 11px; border: 1px solid rgba(255, 190, 110, .35); background: rgba(255, 174, 73, .1); color: #ffe0b5; font-size: 11px; line-height: 1.55; }
+#modGrowthBox > h4, .modifier-growth-target h4 { margin: 15px 0 8px; color: var(--ink); font-size: 13px; }
+.modifier-condition-list { display: grid; gap: 8px; margin: 10px 0 12px; }
+.modifier-condition { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.07); border-left: 3px solid var(--muted-2); background: rgba(3, 6, 27, .24); }
+.modifier-condition.ok { border-left-color: var(--green); background: rgba(61, 190, 125, .08); }
+.modifier-condition.warn { border-left-color: var(--yellow); background: rgba(233, 245, 58, .055); }
+.modifier-condition.fail { border-left-color: var(--danger); background: rgba(255, 111, 133, .08); }
+.modifier-condition.unknown { border-left-color: var(--muted-2); }
+.modifier-condition-dot { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--muted-2); box-shadow: 0 0 0 3px rgba(255,255,255,.035); }
+.modifier-condition.ok .modifier-condition-dot { background: var(--green); }
+.modifier-condition.warn .modifier-condition-dot { background: var(--yellow); }
+.modifier-condition.fail .modifier-condition-dot { background: var(--danger); }
+.modifier-condition-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.modifier-condition-title strong { color: var(--ink); font-size: 12px; }
+.modifier-condition-title span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.modifier-condition small { display: block; margin-top: 4px; color: var(--muted-2); font-size: 10.5px; line-height: 1.5; }
+.modifier-growth-target { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.modifier-growth-target .modifier-field { margin: 0; }
+.modifier-growth-target-actions { margin-top: 10px; align-items: center; }
+.modifier-growth-plan { display: grid; gap: 10px; margin: 10px 0 4px; }
+.modifier-growth-route { display: grid; gap: 8px; padding: 12px 13px; border-radius: 14px; border: 1px solid var(--line); background: rgba(4, 14, 24, .42); }
+.modifier-growth-route.best { border-color: rgba(74, 214, 242, .38); background: linear-gradient(145deg, rgba(22, 92, 118, .28), rgba(4, 14, 24, .42)); }
+.modifier-growth-route.manual { border-color: rgba(255, 190, 110, .23); }
+.modifier-growth-route-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.modifier-growth-route-head strong { color: var(--ink); font-size: 12px; }
+.modifier-growth-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; border: 1px solid transparent; }
+.modifier-growth-badge.auto { color: #dffcef; background: rgba(61, 190, 125, .18); border-color: rgba(131, 239, 181, .32); }
+.modifier-growth-badge.conditional { color: #fff3c4; background: rgba(233, 245, 58, .09); border-color: rgba(233, 245, 58, .28); }
+.modifier-growth-badge.manual { color: #ffd9af; background: rgba(255, 138, 61, .12); border-color: rgba(255, 138, 61, .3); }
+.modifier-growth-route-info { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.modifier-growth-edits { margin: 0; padding-left: 18px; color: #d8f4fb; font-size: 11px; line-height: 1.65; }
+.modifier-growth-edits li { margin: 2px 0; overflow-wrap: anywhere; }
+.modifier-growth-route-blocked { margin: 0; color: #ffe0b5; font-size: 11px; line-height: 1.5; }
+.modifier-growth-alternatives { margin-top: 2px; border: 1px solid var(--line); border-radius: 14px; padding: 0 13px; background: rgba(3, 6, 27, .22); }
+.modifier-growth-alternatives > summary { cursor: pointer; padding: 11px 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.modifier-growth-alternatives[open] { padding-bottom: 12px; }
+.modifier-growth-alternatives .modifier-growth-route { margin-top: 8px; background: rgba(3, 6, 27, .2); }
+.modifier-growth-alternatives .modifier-growth-route-head strong { font-size: 11px; }
 .modifier-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
 .modifier-checks { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 12px; }
 .modifier-check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; line-height: 1.4; cursor: pointer; }
@@ -544,6 +581,15 @@ dialog.small-modal { width: min(92vw, 430px); }
 .modifier-region-card:disabled { opacity: .45; cursor: not-allowed; }
 .modifier-region-card canvas { display: block; width: 100%; height: 58px; object-fit: contain; image-rendering: pixelated; border-radius: 8px; background: radial-gradient(circle at 50% 35%, rgba(34, 116, 150, .3), rgba(3, 6, 27, .38)); }
 .modifier-region-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modifier-sign-tree { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.modifier-sign-card { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 10px 8px 12px; border-radius: 15px; border: 1px solid rgba(255,255,255,.09); background: radial-gradient(circle at 50% 30%, rgba(31, 117, 151, .26), rgba(3, 12, 22, .45)); color: var(--muted); font: inherit; cursor: pointer; touch-action: manipulation; text-align: center; }
+.modifier-sign-card:hover { border-color: rgba(109, 226, 255, .5); color: var(--ink); }
+.modifier-sign-card.selected { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(109, 226, 255, .15); color: #e8fbff; }
+.modifier-sign-card:disabled { opacity: .5; cursor: not-allowed; }
+.modifier-sign-card canvas { display: block; width: 108px; height: 108px; max-width: 100%; image-rendering: pixelated; border-radius: 12px; background: rgba(3, 6, 27, .28); }
+.modifier-sign-card strong { color: var(--ink); font-size: 12px; }
+.modifier-sign-card span { color: var(--muted-2); font-size: 10px; line-height: 1.35; }
+.modifier-sign-card span:last-child { color: #bfe9d7; }
 .modifier-area-row { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr); align-items: center; gap: 10px; padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(255,255,255,.06); background: rgba(3, 6, 27, .25); }
 .modifier-area-name { font-size: 12px; color: var(--ink); font-weight: 600; }
 .modifier-area-note { grid-column: 2 / -1; font-size: 11px; color: var(--muted-2); }

@@ -13,7 +13,8 @@ import {
   PROFILE_FIELD_NAMES, u16, u32,
   detectModFeatures,
 } from './modifier.js';
-import { predictV9GrowthFromImage } from './growth.js';
+import { predictV9GrowthFromImage, readV9GrowthTables } from './growth.js';
+import { growthTargetCatalog, planV9GrowthTarget } from './growth-target.js';
 import { openRomArt, rgb565ToRgb } from './romart.js';
 
 const CLOCK = 96_000_000;
@@ -350,6 +351,9 @@ function modifierInfo(includeCatalog = true) {
   const growth = features.v9
     ? predictV9GrowthFromImage(context.settings.page, image)
     : null;
+  const growthTargets = features.v9
+    ? growthTargetCatalog(readV9GrowthTables(image))
+    : null;
   const characterName = characterById.get(pet.characterId)?.name || '';
   const eyeName = characterById.get(pet.eyeId)?.name || '';
   return {
@@ -377,6 +381,7 @@ function modifierInfo(includeCatalog = true) {
     features,
     sign,
     growth,
+    growthTargets,
     appearance,
     sixField: context.family === 'gen3' && context.settings.page[0xF0F] === 0x5A,
     rtcSeconds: machine.rtc(),
@@ -637,6 +642,72 @@ function applyAdvanced(changes = {}, appearance = null) {
   return { ...modifierInfo(true), applied: appearanceChanged ? '宠物外观与状态' : '高级存档修改' };
 }
 
+function growthPlanContext() {
+  const context = readSaveContext();
+  const image = readFullFlash();
+  const characters = getCharacterCatalog(context.edition, image);
+  const features = detectModFeatures(image, characters, context.family);
+  if (!features.v9) throw new Error('当前 ROM 未通过 V9 成长结构验证');
+  const tables = readV9GrowthTables(image);
+  if (!tables) throw new Error('当前 ROM 的 V9 成长表无法识别');
+  return { page: context.settings.page, tables };
+}
+
+function planGrowthTarget(targetId, options = {}) {
+  const { page, tables } = growthPlanContext();
+  return planV9GrowthTarget(page, tables, targetId, options || {});
+}
+
+function stripGrowthPlanChanges(plan) {
+  if (!plan) return plan;
+  const stripRoute = (route) => {
+    if (!route) return route;
+    const { changes, ...rest } = route;
+    return rest;
+  };
+  const bestIndex = Array.isArray(plan.routes) ? plan.routes.indexOf(plan.best) : -1;
+  const routes = Array.isArray(plan.routes) ? plan.routes.map(stripRoute) : [];
+  return {
+    ...plan,
+    best: bestIndex >= 0 ? routes[bestIndex] : stripRoute(plan.best),
+    bestIndex,
+    routes,
+  };
+}
+
+function applyGrowthTarget(targetId, options = {}) {
+  const plan = planGrowthTarget(targetId, options);
+  if (!plan.supported) throw new Error(plan.reason || '当前 ROM 的 V9 成长表无法识别');
+  if (!plan.best) {
+    throw new Error((plan.warnings && plan.warnings[0]) || '当前目标没有可用路线');
+  }
+  if (!plan.best.autoApplicable) {
+    const messages = {
+      'rare-runtime-unknown': '目标结果取决于运行时星球，不能从存档保证',
+      'requires-rare-option': '这条路线需要明确允许依赖稀有分支',
+      'requires-timer-option': '这条路线需要明确允许设置成长计时器',
+      'requires-dna-normalization': '这条路线需要明确允许规范化旧区域DNA',
+    };
+    const reason = (plan.best.blockingReasons || [])
+      .map((key) => messages[key] || key).join('；');
+    throw new Error(reason || '当前目标没有可自动应用的路线');
+  }
+  if (plan.best.satisfied) {
+    return {
+      ...modifierInfo(true),
+      applied: null, unchanged: true, growthTargetId: targetId,
+      growthPlanStatus: plan.status,
+    };
+  }
+  const result = applyAdvanced(plan.best.changes || {}, null);
+  if (!result.unchanged) {
+    result.applied = `成长目标 #${targetId}（${plan.best.route}）`;
+    result.growthTargetId = targetId;
+    result.growthPlanStatus = plan.status;
+  }
+  return result;
+}
+
 // H717 keeps the live save in the B bank while the Paramix menu's set_load()
 // reads the A bank.  Keep A in sync when the game has left A as erased flash.
 if (typeof setInterval === 'function') {
@@ -772,6 +843,30 @@ self.onmessage = async (event) => {
         const id = msg.id;
         try {
           post({ type: 'modifier', id, ok: true, info: applyAdvanced(msg.changes || {}, msg.appearance || null) });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'modifier-growth-plan': {
+        const id = msg.id;
+        try {
+          post({
+            type: 'modifier', id, ok: true,
+            info: stripGrowthPlanChanges(planGrowthTarget(msg.targetId, msg.options || {})),
+          });
+        } catch (error) {
+          post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
+        }
+        break;
+      }
+      case 'modifier-growth-apply': {
+        const id = msg.id;
+        try {
+          post({
+            type: 'modifier', id, ok: true,
+            info: applyGrowthTarget(msg.targetId, msg.options || {}),
+          });
         } catch (error) {
           post({ type: 'modifier', id, ok: false, error: error && error.message ? error.message : String(error) });
         }

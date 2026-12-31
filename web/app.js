@@ -44,7 +44,12 @@ for (const id of [
   'modChar', 'modEyes', 'modColor', 'modAge',
   'modSignBox', 'modSign', 'modSignHelp', 'modSignNext', 'btnModSignSync',
   'modGrowthBox', 'modGrowthCurrent', 'modGrowthNext', 'modGrowthInputs', 'modGrowthWarnings', 'modGrowthTiming',
+  'modGrowthConditions', 'modGrowthTargetBox', 'modGrowthTarget', 'modGrowthPlan', 'modGrowthPlanStatus',
+  'btnGrowthPlan', 'btnGrowthApply', 'modGrowthAllowTimer',
   'modSignFallback', 'modGrowthFallback',
+  'modSignTreeBox', 'modSignTreeFallback', 'modSignTreeSign', 'modSignTree', 'modSignTreeHelp',
+  'btnSignTreeKid', 'btnSignTreeYoung', 'btnSignTreeAdult', 'btnSignTreeSync', 'btnSignTreeOnly',
+  'btnSignTreeClear', 'btnSignTreeNextGen', 'btnSignTreeRestore',
   'btnBackupOpenSaves', 'btnBackupCreate', 'btnBackupExport', 'modBackupHelp',
   'modHunger', 'modHappy', 'modCleanliness', 'modFuel', 'modMistakes',
   'modMeals', 'modHappyCount', 'modSick', 'modVitamin', 'modClearPoop',
@@ -66,6 +71,25 @@ dom.keyRow = dom.romKey ? dom.romKey.closest('.form-row') : null;
 const V9_SIGNS = ['白羊 / Aries', '金牛 / Taurus', '双子 / Gemini', '巨蟹 / Cancer',
   '狮子 / Leo', '处女 / Virgo', '天秤 / Libra', '天蝎 / Scorpio',
   '射手 / Sagittarius', '摩羯 / Capricorn', '水瓶 / Aquarius', '双鱼 / Pisces'];
+const V9_SIGN_TREE = [
+  { zh: '白羊座', ja: '牡羊座', kid: 2200, young: 3200, adult: 4200 },
+  { zh: '金牛座', ja: 'おうし座', kid: 2201, young: 3201, adult: 4201 },
+  { zh: '双子座', ja: 'ふたご座', kid: 2202, young: 3202, adult: 4202 },
+  { zh: '巨蟹座', ja: 'かに座', kid: 2203, young: 3203, adult: 4203 },
+  { zh: '狮子座', ja: 'しし座', kid: 2204, young: 3204, adult: 4204 },
+  { zh: '处女座', ja: 'おとめ座', kid: 2205, young: 3205, adult: 4205 },
+  { zh: '天秤座', ja: 'てんびん座', kid: 2206, young: 3206, adult: 4206 },
+  { zh: '天蝎座', ja: 'さそり座', kid: 2207, young: 3207, adult: 4207 },
+  { zh: '射手座', ja: 'いて座', kid: 2208, young: 3208, adult: 4208 },
+  { zh: '摩羯座', ja: 'やぎ座', kid: 2209, young: 3209, adult: 4209 },
+  { zh: '水瓶座', ja: 'みずがめ座', kid: 2210, young: 3210, adult: 4210 },
+  { zh: '双鱼座', ja: 'うお座', kid: 2211, young: 3211, adult: 4211 },
+];
+const V9_SIGN_STAGES = [
+  { stage: 3, key: 'kid', nameZh: '幼年期', nameJa: '幼年期', base: 2200 },
+  { stage: 4, key: 'young', nameZh: '少年期', nameJa: '少年期', base: 3200 },
+  { stage: 5, key: 'adult', nameZh: '成年期', nameJa: '成年期', base: 4200 },
+];
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -89,6 +113,14 @@ const state = {
   modifierPreviewSeq: 0,
   modifierColorSeq: 0,
   modifierRegionSeq: 0,
+  modifierSignTreeSeq: 0,
+  modifierSignTreeSign: 0,
+  modifierGrowthPlanSeq: 0,
+  modifierGrowthPlan: null,
+  modifierGrowthPlanInfo: null,
+  modifierGrowthTarget: 0,
+  modifierGrowthPlanning: false,
+  modifierGrowthPlanError: null,
   modifierSeq: 0,
   modifierPending: new Map(),
   saveSeq: 0,
@@ -526,6 +558,10 @@ function selectSettingsTab(name, persist = true) {
   }
   if (name === 'look') void renderModifierAppearancePreview();
   if (name === 'sign') updateV9SignHint();
+  if (name === 'growth' && state.modifierInfo) {
+    void renderModifierSignTree(state.modifierInfo, state.modifierBusy);
+    maybeAutoRequestModifierGrowthPlan();
+  }
 }
 
 function setupSettingsTabs() {
@@ -1314,41 +1350,627 @@ function updateV9SignHint() {
   }
 }
 
-const V9_GROWTH_STAGE_NAMES = { 2: '2（幼体）', 3: '3（Kid）', 4: '4（Young）', 5: '5（Adult）' };
+function signTreeFormInfo(info = state.modifierInfo) {
+  if (!info) return { body: null, sign: 0, treeSign: 1, tree: V9_SIGN_TREE[0] };
+  const body = parseModifierCharacterValue(dom.modChar.value);
+  const sign = Number(dom.modSignTreeSign.value) || state.modifierSignTreeSign || 1;
+  const index = Math.min(V9_SIGN_TREE.length, Math.max(1, sign));
+  return { body, sign: body ? v9SignFromBodyId(body.id) : 0, treeSign: index, tree: V9_SIGN_TREE[index - 1] };
+}
+
+function updateModifierSignTreeHint(info, busy = false) {
+  if (!info?.features?.v9) return;
+  const { body, sign: bodySign, treeSign, tree } = signTreeFormInfo(info);
+  const canSwitch = !busy && !!info.pet?.alive && !!info.appearance?.supported;
+  for (const [id, base, stage] of [['btnSignTreeKid', 2200, 3], ['btnSignTreeYoung', 3200, 4], ['btnSignTreeAdult', 4200, 5]]) {
+    dom[id].disabled = !canSwitch ||
+      !info.characters?.some((character) => character.id === base + treeSign - 1 && character.stage === stage);
+  }
+  dom.btnSignTreeSync.disabled = busy || !body || !info.pet?.alive;
+  dom.btnSignTreeOnly.disabled = busy;
+  dom.btnSignTreeClear.disabled = busy;
+  dom.btnSignTreeNextGen.disabled = busy || !body || bodySign !== 0;
+  if (!info.pet?.alive) {
+    dom.modSignTreeHelp.textContent = '当前存档没有可切换的角色；仍可查看星座成长树和已登记的图鉴状态。';
+  } else if (!body) {
+    dom.modSignTreeHelp.textContent = '请在“角色外观”选择要操作的当前形态，再使用成长树快捷操作。';
+  } else if (bodySign) {
+    dom.modSignTreeHelp.textContent =
+      `当前选中的是星座形态（#${body.id}）。成年星座身体运行时会按当前身体重新同步血统；星座幼年/少年身体在培育时也会按当前身体捕获血统。`
+      + '“保留身体并设置下一代血统”只对非星座身体可靠，因此当前已禁用；可先切换形态或使用“同步当前身体与星座血统”。更改血统是否保留取决于当前身体与后续操作，不承诺永久生效。';
+  } else {
+    dom.modSignTreeHelp.textContent =
+      `当前选中的是普通形态（#${body.id}）。可保留当前身体，仅把已保存的星座血统设为 ${tree.zh} / ${tree.ja}，供之后成长或下一代使用。`;
+  }
+  for (const card of dom.modSignTree.querySelectorAll('.modifier-sign-card')) {
+    const id = Number(card.dataset.signId);
+    const stage = Number(card.dataset.signStage);
+    card.disabled = busy || !info.pet?.alive || !info.appearance?.supported ||
+      !info.characters?.some((character) => character.id === id && character.stage === stage);
+    card.classList.toggle('selected', body?.id === id);
+    card.setAttribute('aria-pressed', String(body?.id === id));
+  }
+}
+
+async function renderModifierSignTree(info, busy) {
+  const seq = ++state.modifierSignTreeSeq;
+  const v9 = !!info?.features?.v9;
+  dom.modSignTreeBox.hidden = !v9;
+  dom.modSignTreeFallback.hidden = v9;
+  if (!v9) {
+    dom.modSignTree.replaceChildren();
+    dom.modSignTreeSign.replaceChildren();
+    for (const id of ['btnSignTreeKid', 'btnSignTreeYoung', 'btnSignTreeAdult', 'btnSignTreeSync',
+      'btnSignTreeOnly', 'btnSignTreeClear', 'btnSignTreeNextGen', 'btnSignTreeRestore']) {
+      dom[id].disabled = true;
+    }
+    return;
+  }
+  if (!dom.modSignTreeSign.options.length) {
+    V9_SIGN_TREE.forEach((tree, index) => {
+      dom.modSignTreeSign.append(new Option(`${index + 1}. ${tree.zh} / ${tree.ja}`, String(index + 1)));
+    });
+  }
+  if (!state.modifierSignTreeSign) {
+    const bodySign = v9SignFromBodyId(info.pet?.characterId);
+    state.modifierSignTreeSign = bodySign || (info.sign >= 1 && info.sign <= 12 ? info.sign : 1);
+  }
+  dom.modSignTreeSign.value = String(state.modifierSignTreeSign);
+  const tree = V9_SIGN_TREE[state.modifierSignTreeSign - 1];
+  const currentBody = parseModifierCharacterValue(dom.modChar.value);
+  dom.modSignTree.replaceChildren();
+  const renders = [];
+  for (const stage of V9_SIGN_STAGES) {
+    const id = stage.base + state.modifierSignTreeSign - 1;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'modifier-sign-card';
+    card.dataset.signId = String(id);
+    card.dataset.signStage = String(stage.stage);
+    card.setAttribute('aria-pressed', String(currentBody?.id === id));
+    card.disabled = busy || !info.pet?.alive || !info.appearance?.supported ||
+      !info.characters?.some((character) => character.id === id && character.stage === stage);
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const title = document.createElement('strong');
+    title.textContent = `${stage.nameZh} / ${stage.nameJa} · #${id}`;
+    const constellation = document.createElement('span');
+    constellation.textContent = `${tree.zh} / ${tree.ja} · 阶段 ${stage.stage}`;
+    const obtained = document.createElement('span');
+    const held = info.pet?.characterId === id && info.pet?.stage === stage;
+    if (stage.stage === 5) {
+      const entries = (info.book?.entries || []).filter((entry) => entry.id === id);
+      const nativeOwned = entries.some((entry) => !entry.zodiac && entry.unlocked);
+      const zodiacOwned = entries.some((entry) => entry.zodiac && entry.unlocked);
+      obtained.textContent = `${nativeOwned || zodiacOwned ? '图鉴已获得' : '图鉴未获得'}${held ? ' · 当前持有' : ''}`;
+    } else {
+      obtained.textContent = held ? '当前持有（此阶段不登记图鉴）' : '当前未持有（此阶段不登记图鉴）';
+    }
+    card.append(canvas, title, constellation, obtained);
+    card.addEventListener('click', () => {
+      if (!state.modifierBusy && info.pet?.alive && info.appearance?.supported) {
+        selectModifierSignTreeStage(stage.stage);
+      }
+    });
+    dom.modSignTree.append(card);
+    renders.push(renderTama(canvas, id, id, 31).then((view) => {
+      if (!view) card.classList.add('preview-missing');
+    }).catch(() => card.classList.add('preview-missing')));
+  }
+  await Promise.all(renders);
+  if (seq !== state.modifierSignTreeSeq) return;
+  updateModifierSignTreeHint(info, busy);
+}
+
+function selectModifierSignTreeStage(stageNumber) {
+  const info = state.modifierInfo;
+  if (!info?.features?.v9 || state.modifierBusy) return;
+  if (!info.pet?.alive || !info.appearance?.supported) {
+    showToast('当前没有可切换的角色，或外观重建不可用', 3000);
+    return;
+  }
+  const stage = V9_SIGN_STAGES.find((entry) => entry.stage === stageNumber);
+  const id = stage ? stage.base + state.modifierSignTreeSign - 1 : null;
+  if (!stage || !info.characters?.some((character) => character.id === id && character.stage === stageNumber)) {
+    showToast('当前 ROM 缺少这个星座形态', 3000);
+    return;
+  }
+  const value = modifierCharacterValue(id, stageNumber);
+  if (![...dom.modChar.options].some((option) => option.value === value)) {
+    showToast('当前角色目录没有这个形态', 3000);
+    return;
+  }
+  if (dom.modChar.value === value) return;
+  dom.modChar.value = value;
+  fillModifierEyeSelect(dom.modEyes, info.characters, stageNumber, id, id);
+  if ([...dom.modEyes.options].some((option) => option.value === modifierCharacterValue(id, stageNumber))) {
+    dom.modEyes.value = modifierCharacterValue(id, stageNumber);
+  }
+  markModifierAdvancedDirty();
+  updateV9SignHint();
+  updateModifierSignTreeHint(info);
+  void renderModifierAppearancePreview();
+}
+
+function setModifierSignFromTree(sign, mode) {
+  const info = state.modifierInfo;
+  if (!info?.features?.v9) return;
+  const body = parseModifierCharacterValue(dom.modChar.value);
+  if (mode === 'next-gen') {
+    if (!body) return;
+    if (v9SignFromBodyId(body.id)) {
+      showToast('当前是星座身体：培育时固件会按身体捕获血统，保留该身体无法可靠修改下一代血统', 4600);
+      return;
+    }
+  }
+  dom.modSign.value = String(sign);
+  updateV9SignHint();
+  updateModifierSignTreeHint(info);
+  markModifierAdvancedDirty();
+}
+
+function restoreModifierSignTreeChanges() {
+  const info = state.modifierInfo;
+  if (!info) return;
+  if (state.modifierAdvancedDirty) {
+    state.modifierAdvancedDirty = false;
+    renderModifierInfo();
+    showToast('已放弃未应用的修改，恢复为当前存档状态', 3200);
+    return;
+  }
+  showToast('当前没有未应用的修改；每次应用前都会自动创建“修改前备份”', 3600);
+}
+
+const V9_GROWTH_STAGE_NAMES = { 2: '2（幼体）', 3: '3（幼年期）', 4: '4（少年期）', 5: '5（成年期）' };
 const V9_GROWTH_ROUTE_NAMES = {
-  sign: '星座血统强制路线',
-  extra: 'V9 新区域 profile 查表',
-  'extra-mature': 'V9 新区域成熟度 3 的成人 mirror',
-  base: '当前区域、最近饮食与照顾等级查表',
-  fallback: 'V9 的 4017 分支',
+  sign: '星座血统路线',
+  extra: '新区域普通生态路线',
+  'extra-mature': '新区域成熟生态路线',
+  base: '原版区域·饮食·照顾查表',
+  fallback: '4017 特殊分支',
+  rare: '稀有分支覆盖',
 };
+
+function resetModifierGrowthPlanState() {
+  state.modifierGrowthPlanSeq++;
+  state.modifierGrowthPlan = null;
+  state.modifierGrowthPlanning = false;
+  state.modifierGrowthPlanError = null;
+  state.modifierGrowthPlanInfo = null;
+}
+
+function modifierGrowthPlanOptions() {
+  return {
+    allowTimer: !!dom.modGrowthAllowTimer.checked,
+    allowRare: false,
+    normalizePendingDna: true,
+  };
+}
+
+function growthTargetIds(info) {
+  if (!info?.growth?.supported || !info.growthTargets) return [];
+  const stage = info.growth.current.stage;
+  const targets = info.growthTargets;
+  let ids = stage === 2 ? targets.kid : stage === 3 ? targets.young : stage === 4 ? targets.adult : [];
+  if (!Array.isArray(ids)) return [];
+  ids = ids.slice();
+  if (stage === 2 || stage === 3) ids.push(4017);
+  return [...new Set(ids)];
+}
+
+function growthTargetLabel(info, id) {
+  const targetId = Number(id);
+  const entry = info?.characters?.find((character) => character.id === targetId);
+  if (targetId === 4017) {
+    return entry ? `${entry.name}（#4017 · 特殊分支）` : '4017 · 特殊分支';
+  }
+  const base = entry ? `${entry.name}（#${targetId}）` : `#${targetId}`;
+  const sign = v9SignFromBodyId(targetId);
+  const tree = sign ? V9_SIGN_TREE[sign - 1] : null;
+  return tree ? `${base} · ${tree.zh} / ${tree.ja}` : base;
+}
+
+function syncModifierGrowthTargetOptions(info) {
+  const ids = growthTargetIds(info);
+  const signature = ids.join(',');
+  if (!ids.length) {
+    if (dom.modGrowthTarget.dataset.signature !== '') {
+      dom.modGrowthTarget.replaceChildren();
+      dom.modGrowthTarget.dataset.signature = '';
+    }
+    state.modifierGrowthTarget = 0;
+    return false;
+  }
+  if (dom.modGrowthTarget.dataset.signature !== signature) {
+    dom.modGrowthTarget.replaceChildren();
+    for (const id of ids) {
+      dom.modGrowthTarget.append(new Option(growthTargetLabel(info, id), String(id)));
+    }
+    dom.modGrowthTarget.dataset.signature = signature;
+  }
+  const allowed = new Set(ids);
+  if (!allowed.has(state.modifierGrowthTarget)) {
+    const predicted = info.growth.next?.id;
+    state.modifierGrowthTarget = allowed.has(predicted) ? predicted : ids[0];
+    state.modifierGrowthPlan = null;
+    state.modifierGrowthPlanSeq++;
+    state.modifierGrowthPlanning = false;
+    state.modifierGrowthPlanError = null;
+  }
+  dom.modGrowthTarget.value = String(state.modifierGrowthTarget);
+  return true;
+}
+
+function renderModifierGrowthConditions(growth) {
+  dom.modGrowthConditions.replaceChildren();
+  const conditions = Array.isArray(growth?.conditions) ? growth.conditions : [];
+  if (!conditions.length) {
+    const note = document.createElement('p');
+    note.className = 'setting-help';
+    note.textContent = '当前成长表没有可显示的判定条件。';
+    dom.modGrowthConditions.append(note);
+    return;
+  }
+  for (const condition of conditions) {
+    const status = ['ok', 'warn', 'fail', 'unknown'].includes(condition.status)
+      ? condition.status : 'unknown';
+    const item = document.createElement('div');
+    item.className = `modifier-condition ${status}`;
+    item.dataset.status = status;
+    const dot = document.createElement('span');
+    dot.className = 'modifier-condition-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'modifier-condition-title';
+    const label = document.createElement('strong');
+    label.textContent = condition.label;
+    const value = document.createElement('span');
+    value.textContent = `${condition.actual} → 期望：${condition.expected}`;
+    title.append(label, value);
+    body.append(title);
+    if (condition.detail) {
+      const detail = document.createElement('small');
+      detail.textContent = condition.detail;
+      body.append(detail);
+    }
+    item.append(dot, body);
+    const statusText = { ok: '满足', warn: '需要注意', fail: '未满足', unknown: '未知' }[status];
+    item.setAttribute('aria-label', `${condition.label}：${statusText}`);
+    dom.modGrowthConditions.append(item);
+  }
+}
+
+function growthRouteConditionText(route, info) {
+  const regionName = info.field?.names?.[route.region] || `#${(route.region ?? 0) + 1}`;
+  const parts = [
+    `区域 ${regionName}`,
+    route.sign ? `有效星座 ${v9SignName(route.sign)}` : '有效星座 无',
+    `区域DNA多数 ${route.majority === 3 ? '无' : String(route.majority + 1)}`,
+    `最近饮食分支 ${route.diet}`,
+    `成长照顾等级 ${route.care}`,
+  ];
+  if (route.maturity !== null && route.maturity !== undefined) parts.push(`区域成熟度 ${route.maturity}`);
+  if (route.timer?.reached) parts.push('成长计时已过阈值');
+  if (route.route === 'rare') parts.push('可能由稀有分支覆盖');
+  return parts.join(' · ');
+}
+
+function growthRouteBadgeText(route) {
+  if (route.autoApplicable) return route.satisfied ? '条件已满足' : '可应用';
+  if (route.conditionallyApplicable) return '取决于运行时';
+  return '需额外条件';
+}
+
+function growthBlockingReasonLabels(route) {
+  return (route.blockingReasons || []).map((reason) => ({
+    'rare-runtime-unknown': '运行时星球映射字段无法从存档读取，结果取决于游戏当前运行的星球',
+    'requires-rare-option': '需要把稀有分支作为备选路线（当前界面未开启）',
+    'requires-timer-option': '需要勾选上方的“允许设置成长计时器（高级）”',
+    'requires-dna-normalization': '需要允许按原生规则整理旧区域DNA初始化标记',
+  }[reason] || reason));
+}
+
+function appendModifierGrowthWarnings(container, warnings) {
+  for (const warning of warnings || []) {
+    const paragraph = document.createElement('p');
+    paragraph.className = 'modifier-growth-warning';
+    paragraph.textContent = `注意：${warning}`;
+    container.append(paragraph);
+  }
+}
+
+function appendModifierGrowthRoute(container, route, info, best) {
+  const card = document.createElement('div');
+  card.className = `modifier-growth-route ${route.autoApplicable ? 'auto' : 'manual'}${best ? ' best' : ''}`;
+  const header = document.createElement('div');
+  header.className = 'modifier-growth-route-head';
+  const title = document.createElement('strong');
+  title.textContent = `${best ? '推荐路线' : '候选路线'} · ${V9_GROWTH_ROUTE_NAMES[route.route] || route.route}`;
+  const badge = document.createElement('span');
+  const badgeState = route.autoApplicable ? 'auto' : route.conditionallyApplicable ? 'conditional' : 'manual';
+  badge.className = `modifier-growth-badge ${badgeState}`;
+  badge.textContent = growthRouteBadgeText(route);
+  header.append(title, badge);
+  card.append(header);
+  const targetLine = document.createElement('p');
+  targetLine.className = 'modifier-growth-route-info';
+  targetLine.textContent = `${growthTargetLabel(info, route.targetId)} → 阶段 ${V9_GROWTH_STAGE_NAMES[route.targetStage] || route.targetStage}`;
+  const conditionsLine = document.createElement('p');
+  conditionsLine.className = 'modifier-growth-route-info';
+  conditionsLine.textContent = growthRouteConditionText(route, info);
+  card.append(targetLine, conditionsLine);
+  if (route.satisfied) {
+    const note = document.createElement('p');
+    note.className = 'setting-help';
+    note.textContent = '无需修改：当前条件已经会在下一次游戏成长时走向这个目标。';
+    card.append(note);
+  } else if (Array.isArray(route.edits) && route.edits.length) {
+    const list = document.createElement('ul');
+    list.className = 'modifier-growth-edits';
+    for (const entry of route.edits) {
+      const item = document.createElement('li');
+      item.textContent = entry.text;
+      list.append(item);
+    }
+    card.append(list);
+  } else {
+    const note = document.createElement('p');
+    note.className = 'setting-help';
+    note.textContent = '没有可显示的单独修改项；实际写入仍会由程序重新校验。';
+    card.append(note);
+  }
+  appendModifierGrowthWarnings(card, route.warnings);
+  if (!route.autoApplicable) {
+    const blocking = growthBlockingReasonLabels(route);
+    if (blocking.length) {
+      const reason = document.createElement('p');
+      reason.className = 'modifier-growth-route-blocked';
+      reason.textContent = `暂不能一键应用：${blocking.join('；')}。`;
+      card.append(reason);
+    }
+  }
+  container.append(card);
+}
+
+function growthPlanStatusText(plan, info) {
+  if (!plan) return '';
+  const target = growthTargetLabel(info, plan.targetId);
+  if (plan.status === 'already') return `当前已经是 ${target}。`;
+  if (plan.status === 'terminal') return '当前已经是成年期，没有下一次成长阶段。';
+  if (plan.status === 'wrong-stage') return `${target} 不属于下一次成长可达的阶段。`;
+  if (plan.status === 'invalid') return '目标编号不在当前 ROM 的成长表中。';
+  if (plan.status === 'blocked') return `${target} 当前无法从存档条件到达。`;
+  if (plan.best?.satisfied && plan.best?.autoApplicable) {
+    return `${target} 的条件已经满足；无需写入，等待游戏的成长事件。`;
+  }
+  if (plan.status === 'manual') return `已经找到路线：${target}，但需要额外条件，当前不能一键应用。`;
+  if (plan.status === 'editable') return `已找到可应用路线：${target}。`;
+  return '';
+}
+
+function updateModifierGrowthPlanButtons() {
+  if (!dom.btnGrowthPlan || !dom.btnGrowthApply) return;
+  const info = state.modifierInfo;
+  const unavailable = !info || !info.features?.v9 || !info.growth?.supported;
+  const busy = state.modifierBusy;
+  const planning = state.modifierGrowthPlanning;
+  const target = Number(dom.modGrowthTarget.value);
+  const targetValid = Number.isInteger(target) && target > 0;
+  dom.modGrowthTarget.disabled = busy || unavailable || !targetValid;
+  dom.modGrowthAllowTimer.disabled = busy || unavailable;
+  dom.btnGrowthPlan.disabled = busy || planning || unavailable || !targetValid;
+  const plan = state.modifierGrowthPlan;
+  const ready = !unavailable && !busy && !planning && !state.modifierAdvancedDirty &&
+    plan && plan.targetId === target && plan.status === 'editable' &&
+    plan.best?.autoApplicable && !plan.best.satisfied &&
+    plan.options?.allowTimer === !!dom.modGrowthAllowTimer.checked;
+  dom.btnGrowthApply.disabled = !ready;
+  dom.btnGrowthApply.title = state.modifierAdvancedDirty
+    ? '请先应用或放弃上方尚未应用的修改' : '';
+}
+
+function renderModifierGrowthPlan() {
+  const info = state.modifierInfo;
+  const plan = state.modifierGrowthPlan;
+  dom.modGrowthPlan.replaceChildren();
+  let status = '';
+  if (!info?.features?.v9 || !info.growth?.supported) status = '';
+  else if (state.modifierGrowthPlanning) status = '正在计算目标路线…';
+  else if (state.modifierGrowthPlanError) status = `路线分析失败：${state.modifierGrowthPlanError}`;
+  else if (plan) status = growthPlanStatusText(plan, info);
+  else status = '选择目标后会自动分析下一次成长路线；也可以点击“分析目标路线”。';
+  if (plan && state.modifierAdvancedDirty) {
+    status += ' 请先应用或放弃上方尚未应用的修改，才能应用目标路线。';
+  }
+  dom.modGrowthPlanStatus.textContent = status;
+  if (plan) {
+    appendModifierGrowthWarnings(dom.modGrowthPlan, plan.warnings);
+    const routeList = Array.isArray(plan.routes) ? plan.routes : [];
+    const bestRoute = Number.isInteger(plan.bestIndex) && routeList[plan.bestIndex]
+      ? routeList[plan.bestIndex] : plan.best;
+    if (bestRoute) {
+      appendModifierGrowthRoute(dom.modGrowthPlan, bestRoute, info, true);
+      const alternatives = routeList.filter((_, index) => index !== plan.bestIndex);
+      if (alternatives.length) {
+        const details = document.createElement('details');
+        details.className = 'modifier-growth-alternatives';
+        const summary = document.createElement('summary');
+        summary.textContent = `其他候选路线（${alternatives.length}）`;
+        details.append(summary);
+        for (const route of alternatives) appendModifierGrowthRoute(details, route, info, false);
+        dom.modGrowthPlan.append(details);
+      }
+    }
+  }
+  if (dom.btnGrowthApply) {
+    dom.btnGrowthApply.textContent = plan?.best?.satisfied && plan?.best?.autoApplicable
+      ? '条件已满足' : '满足条件并应用';
+  }
+  updateModifierGrowthPlanButtons();
+}
+
+async function requestModifierGrowthPlan() {
+  const info = state.modifierInfo;
+  if (!info?.features?.v9 || !info.growth?.supported || state.modifierBusy) return;
+  const targetId = Number(dom.modGrowthTarget.value);
+  if (!Number.isInteger(targetId) || targetId <= 0) return;
+  state.modifierGrowthTarget = targetId;
+  const seq = ++state.modifierGrowthPlanSeq;
+  state.modifierGrowthPlanInfo = info;
+  state.modifierGrowthPlanning = true;
+  state.modifierGrowthPlan = null;
+  state.modifierGrowthPlanError = null;
+  renderModifierGrowthPlan();
+  try {
+    const plan = await requestWorkerModifier({
+      type: 'modifier-growth-plan', targetId, options: modifierGrowthPlanOptions(),
+    }, 60000);
+    if (seq !== state.modifierGrowthPlanSeq || state.modifierInfo !== info) return;
+    state.modifierGrowthPlan = plan;
+    state.modifierGrowthPlanning = false;
+    renderModifierGrowthPlan();
+  } catch (error) {
+    if (seq !== state.modifierGrowthPlanSeq || state.modifierInfo !== info) return;
+    state.modifierGrowthPlanning = false;
+    state.modifierGrowthPlan = null;
+    state.modifierGrowthPlanError = error?.message || String(error);
+    renderModifierGrowthPlan();
+  }
+}
+
+function growthPanelVisible() {
+  const panel = dom.settingsDialog?.querySelector('[data-settings-panel="growth"]');
+  return !!panel && !panel.hidden;
+}
+
+function maybeAutoRequestModifierGrowthPlan() {
+  const info = state.modifierInfo;
+  if (!info?.features?.v9 || !info.growth?.supported) return;
+  if (state.modifierBusy || state.modifierGrowthPlanning || state.modifierGrowthPlan ||
+      state.modifierGrowthPlanError) return;
+  if (!growthPanelVisible()) return;
+  if (!(Number(dom.modGrowthTarget.value) > 0)) return;
+  void requestModifierGrowthPlan();
+}
+
+async function applyModifierGrowthTarget() {
+  if (state.modifierBusy || state.modifierGrowthPlanning) return;
+  const info = state.modifierInfo;
+  const plan = state.modifierGrowthPlan;
+  if (!info || !plan?.best) return;
+  const targetId = Number(dom.modGrowthTarget.value);
+  if (targetId !== plan.targetId) {
+    showToast('目标已经变化，请重新分析路线', 3200);
+    return;
+  }
+  if (state.modifierAdvancedDirty) {
+    showToast('请先应用或放弃上方尚未应用的修改，再应用成长目标路线', 3600);
+    return;
+  }
+  if (!plan.best.autoApplicable) {
+    showToast('当前路线需要额外条件，不能一键应用', 3600);
+    return;
+  }
+  if (plan.best.satisfied) {
+    showToast('条件已经满足，无需写入；等待游戏的成长事件', 3800);
+    return;
+  }
+  const targetLabel = growthTargetLabel(info, plan.targetId);
+  const edits = plan.best.edits?.length
+    ? plan.best.edits.map((entry) => `• ${entry.text}`).join('\n')
+    : '• 只写入满足目标条件所需的成长字段';
+  const warnings = [...(plan.warnings || []), ...(plan.best.warnings || [])];
+  const message = `目标：${targetLabel}\n${edits}`
+    + (warnings.length ? `\n\n注意事项：\n${warnings.map((text) => `• ${text}`).join('\n')}` : '')
+    + '\n\n不会替换当前角色、阶段、身体、眼睛、颜色或图鉴。应用前会自动保存并创建“修改前备份”。';
+  const ok = await askConfirm('应用成长目标路线', message, '应用');
+  if (!ok) return;
+  const options = modifierGrowthPlanOptions();
+  state.modifierBusy = true;
+  dom.modifierError.hidden = true;
+  renderModifierInfo();
+  dom.modifierStatus.textContent = '正在写入成长条件并重新载入…';
+  try {
+    await enqueueSave();
+    const backup = await createModifierBackup();
+    const nextInfo = await requestWorkerModifier({
+      type: 'modifier-growth-apply', targetId: plan.targetId, options,
+    }, 120000);
+    state.modifierInfo = nextInfo;
+    state.modifierBusy = false;
+    state.modifierAdvancedDirty = false;
+    resetModifierGrowthPlanState();
+    if (nextInfo && nextInfo.applied) {
+      await enqueueSave();
+      state.stats = null;
+      state.measuredSpeed = null;
+      clearCanvas();
+      showWakeHint();
+      showToast(`已应用成长条件：${targetLabel}。备份：${backup.name}`, 5600);
+    } else {
+      showToast('条件已经满足，未写入新的存档', 3600);
+    }
+    renderModifierInfo();
+  } catch (error) {
+    state.modifierBusy = false;
+    state.modifierAdvancedDirty = false;
+    renderModifierInfo();
+    showModifierError(error);
+    showToast(`修改失败：${error && error.message ? error.message : error}`, 5000);
+  }
+}
 
 function renderModifierGrowth(info) {
   const growth = info.growth;
+  if (state.modifierGrowthPlanInfo !== info) {
+    resetModifierGrowthPlanState();
+    state.modifierGrowthPlanInfo = info;
+  }
   dom.modGrowthBox.hidden = !info.features?.v9;
   dom.modGrowthFallback.hidden = !!info.features?.v9;
   dom.modGrowthWarnings.replaceChildren();
-  if (!info.features?.v9) return;
+  dom.modGrowthConditions.replaceChildren();
+  if (!info.features?.v9) {
+    dom.modGrowthTargetBox.hidden = true;
+    dom.modGrowthTarget.replaceChildren();
+    dom.modGrowthTarget.dataset.signature = '';
+    dom.modGrowthAllowTimer.checked = false;
+    dom.modGrowthPlan.replaceChildren();
+    dom.modGrowthPlanStatus.textContent = '';
+    state.modifierGrowthTarget = 0;
+    updateModifierGrowthPlanButtons();
+    return;
+  }
   if (!growth?.supported) {
     dom.modGrowthCurrent.textContent = growth?.reason || '当前 ROM 的 V9 成长表无法识别。';
     dom.modGrowthNext.textContent = '未启用成长预测。';
     dom.modGrowthInputs.textContent = '';
     dom.modGrowthTiming.textContent = '';
+    dom.modGrowthTargetBox.hidden = true;
+    dom.modGrowthTarget.replaceChildren();
+    dom.modGrowthTarget.dataset.signature = '';
+    dom.modGrowthAllowTimer.checked = false;
+    dom.modGrowthPlan.replaceChildren();
+    dom.modGrowthPlanStatus.textContent = '';
+    state.modifierGrowthTarget = 0;
+    updateModifierGrowthPlanButtons();
     return;
   }
   const current = growth.current;
   const diet = current.diet === 3
-    ? '并列或无记录（按 diet=3 分支）'
+    ? '并列或无记录（按并列/无记录分支）'
     : `食物 ${current.foodGroup[current.diet]} 唯一最多`;
   const majority = current.majority === 3
-    ? '没有 slot 达到 4 个'
-    : `slot ${current.majority}（字段 ${current.majoritySlots[current.majority]}，${current.majorityCounts[current.majority]} 个）`;
+    ? '没有任何生态项达到 4 个'
+    : `生态项 ${current.majority + 1}（字段 ${current.majoritySlots[current.majority]}，${current.majorityCounts[current.majority]} 个）`;
   dom.modGrowthCurrent.textContent =
     `当前阶段 ${V9_GROWTH_STAGE_NAMES[current.stage] || current.stage} · #${current.bodyId} · 当前区域 ${info.field?.names?.[current.region] || current.region}`
     + `${current.sign ? ` · 有效星座血统 ${v9SignName(current.sign)}` : ' · 无有效星座血统'}`
     + ` · 最近饮食 [${current.foodHistory.join(', ') || '无'}] → ${diet}`
-    + ` · 成长照顾等级 ${current.care}（可见失误 ${current.careInputs.mistakes}，喂食 ${current.careInputs.meals}，照顾 ${current.careInputs.happyCount}）`
-    + ` · field DNA 多数结果：${majority}`
+    + ` · 成长照顾等级 ${current.care}（成长判定失误 ${current.careInputs.mistakes}，进餐计数 ${current.careInputs.meals}，照顾计数 ${current.careInputs.happyCount}）`
+    + ` · 区域DNA多数结果：${majority}`
     + `${current.extraRoute ? ` · 新区成熟度 ${current.extraMaturity}` : ''}`;
   if (growth.next) {
     const next = growth.next;
@@ -1359,7 +1981,8 @@ function renderModifierGrowth(info) {
     dom.modGrowthNext.textContent = '当前已经是成体（阶段 5），没有下一成长阶段。';
   }
   dom.modGrowthInputs.textContent =
-    `饮食查表输入：group ${current.foodGroup.join('/')}，三项计数 [${current.foodCounts.join(', ')}]，最近 ${current.foodHistory.length} 条记录。`;
+    `区域饮食分组：${current.foodGroup.join('/')}，三项最近记录计数 [${current.foodCounts.join(', ')}]，当前有效记录 ${current.foodHistory.length} 条。`;
+  renderModifierGrowthConditions(growth);
   for (const warning of growth.warnings || []) {
     const paragraph = document.createElement('p');
     paragraph.className = 'modifier-growth-warning';
@@ -1367,6 +1990,13 @@ function renderModifierGrowth(info) {
     dom.modGrowthWarnings.append(paragraph);
   }
   dom.modGrowthTiming.textContent = growth.timing || '';
+  const hasTargets = syncModifierGrowthTargetOptions(info);
+  dom.modGrowthTargetBox.hidden = !hasTargets || current.stage === 5;
+  if (!hasTargets) {
+    dom.modGrowthAllowTimer.checked = false;
+  }
+  renderModifierGrowthPlan();
+  if (hasTargets && current.stage !== 5) maybeAutoRequestModifierGrowthPlan();
 }
 
 function updateModifierRegionSelection() {
@@ -1691,9 +2321,10 @@ function syncModifierDraftUI() {
   }
   if (dirty) {
     for (const control of dom.settingsDialog.querySelectorAll(
-      '[data-skip-seconds], #btnModPointsApply, #btnModPointsMax, #btnModItemApply, #btnModFillItems, #btnModAddMissing',
+      '[data-skip-seconds], #btnModPointsApply, #btnModPointsMax, #btnModItemApply, #btnModFillItems, #btnModAddMissing, #btnGrowthApply',
     )) control.disabled = true;
   }
+  updateModifierGrowthPlanButtons();
 }
 
 function markModifierAdvancedDirty() {
@@ -1703,7 +2334,11 @@ function markModifierAdvancedDirty() {
 }
 
 function handleModifierAdvancedEdit(event) {
-  if (event.target === dom.modChar) refreshModifierEyeSelect();
+  if (event.target.closest?.('[data-ui-only]')) return;
+  if (event.target === dom.modChar) {
+    refreshModifierEyeSelect();
+    updateModifierSignTreeHint(state.modifierInfo);
+  }
   if (event.target === dom.modField) {
     applyModifierFieldMapping();
     updateModifierRegionSelection();
@@ -1757,6 +2392,15 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modSign.disabled = true;
     dom.modSignNext.textContent = '没有可用的星座血统数据。';
     dom.btnModSignSync.disabled = true;
+    state.modifierSignTreeSeq++;
+    dom.modSignTreeBox.hidden = true;
+    dom.modSignTreeFallback.hidden = false;
+    dom.modSignTree.replaceChildren();
+    dom.modSignTreeSign.replaceChildren();
+    for (const id of ['btnSignTreeKid', 'btnSignTreeYoung', 'btnSignTreeAdult', 'btnSignTreeSync',
+      'btnSignTreeOnly', 'btnSignTreeClear', 'btnSignTreeNextGen', 'btnSignTreeRestore']) {
+      dom[id].disabled = true;
+    }
     dom.modGrowthBox.hidden = true;
     dom.modGrowthFallback.hidden = false;
     dom.modGrowthCurrent.textContent = '没有可用的成长预测数据。';
@@ -1764,6 +2408,16 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modGrowthInputs.textContent = '';
     dom.modGrowthWarnings.replaceChildren();
     dom.modGrowthTiming.textContent = '';
+    resetModifierGrowthPlanState();
+    state.modifierGrowthTarget = 0;
+    dom.modGrowthConditions.replaceChildren();
+    dom.modGrowthTargetBox.hidden = true;
+    dom.modGrowthTarget.replaceChildren();
+    dom.modGrowthTarget.dataset.signature = '';
+    dom.modGrowthAllowTimer.checked = false;
+    dom.modGrowthPlan.replaceChildren();
+    dom.modGrowthPlanStatus.textContent = '';
+    updateModifierGrowthPlanButtons();
     dom.modMissionsHelp.textContent = '没有可用的任务数据。';
     dom.btnModCareFill.disabled = true;
     dom.btnModBookAll.disabled = true;
@@ -1820,6 +2474,7 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modSign.replaceChildren();
     dom.modSignNext.textContent = '当前 ROM 未检测到 V9 星座血统结构。';
   }
+  void renderModifierSignTree(info, busy);
   renderModifierGrowth(info);
   void renderModifierRegionThumbnails(info);
 
@@ -2167,6 +2822,7 @@ async function openModifierDialog() {
   state.modifierInfo = null;
   state.modifierBusy = true;
   state.modifierAdvancedDirty = false;
+  state.modifierSignTreeSign = 0;
   dom.modifierError.hidden = true;
   renderModifierInfo();
   await refreshModifierInfo();
@@ -3579,6 +4235,54 @@ function bindAppEvents() {
   dom.btnBackupCreate.addEventListener('click', () => { void createManualModifierBackup(); });
   dom.btnBackupExport.addEventListener('click', () => { void exportSlot(activeSlot()); });
   dom.btnModRegionInit.addEventListener('click', () => { void requestModifierRegionRepair(); });
+  dom.modSignTreeSign.addEventListener('change', () => {
+    const value = Number(dom.modSignTreeSign.value);
+    if (!Number.isInteger(value) || value < 1 || value > V9_SIGN_TREE.length) return;
+    state.modifierSignTreeSign = value;
+    if (state.modifierInfo) void renderModifierSignTree(state.modifierInfo, state.modifierBusy);
+  });
+  dom.btnSignTreeKid.addEventListener('click', () => selectModifierSignTreeStage(3));
+  dom.btnSignTreeYoung.addEventListener('click', () => selectModifierSignTreeStage(4));
+  dom.btnSignTreeAdult.addEventListener('click', () => selectModifierSignTreeStage(5));
+  dom.btnSignTreeSync.addEventListener('click', () => {
+    const info = state.modifierInfo;
+    if (!info?.features?.v9) return;
+    const body = parseModifierCharacterValue(dom.modChar.value);
+    if (!body) return;
+    const sign = v9SignFromBodyId(body.id);
+    dom.modSign.value = String(sign);
+    if (sign) {
+      state.modifierSignTreeSign = sign;
+      dom.modSignTreeSign.value = String(sign);
+      void renderModifierSignTree(info, state.modifierBusy);
+    }
+    updateV9SignHint();
+    markModifierAdvancedDirty();
+  });
+  dom.btnSignTreeOnly.addEventListener('click', () => {
+    setModifierSignFromTree(Number(dom.modSignTreeSign.value) || 1, 'only');
+  });
+  dom.btnSignTreeClear.addEventListener('click', () => setModifierSignFromTree(0, 'clear'));
+  dom.btnSignTreeNextGen.addEventListener('click', () => {
+    setModifierSignFromTree(Number(dom.modSignTreeSign.value) || 1, 'next-gen');
+  });
+  dom.btnSignTreeRestore.addEventListener('click', () => restoreModifierSignTreeChanges());
+  dom.btnGrowthPlan.addEventListener('click', () => { void requestModifierGrowthPlan(); });
+  dom.btnGrowthApply.addEventListener('click', () => { void applyModifierGrowthTarget(); });
+  dom.modGrowthTarget.addEventListener('change', () => {
+    const value = Number(dom.modGrowthTarget.value);
+    if (!Number.isInteger(value) || value <= 0) return;
+    state.modifierGrowthTarget = value;
+    void requestModifierGrowthPlan();
+  });
+  dom.modGrowthAllowTimer.addEventListener('change', () => {
+    const plan = state.modifierGrowthPlan;
+    if (plan && plan.options?.allowTimer === !!dom.modGrowthAllowTimer.checked) {
+      updateModifierGrowthPlanButtons();
+      return;
+    }
+    void requestModifierGrowthPlan();
+  });
   dom.btnReplaceRom.addEventListener('click', () => {
     dom.settingsDialog.close();
     openImportDialog(false);

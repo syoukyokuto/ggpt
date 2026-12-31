@@ -783,7 +783,10 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
   if (!nextPet.alive && (changes.body !== undefined || changes.eyes !== undefined ||
       changes.bodyColor !== undefined || changes.restoreCare || changes.age !== undefined ||
       changes.hunger !== undefined || changes.happiness !== undefined || changes.sick !== undefined ||
-      changes.vitamin !== undefined || changes.cleanliness !== undefined)) {
+      changes.vitamin !== undefined || changes.cleanliness !== undefined ||
+      changes.growthMistakes !== undefined || changes.growthTimer !== undefined ||
+      changes.foodCount !== undefined || changes.foodHistory !== undefined ||
+      changes.normalizeDna)) {
     throw new Error('当前存档没有可修改的宠物');
   }
   if (changes.points !== undefined) w32(next, layout.points, editorNumber(changes.points, MAX_TAMAPOINTS));
@@ -909,6 +912,39 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
       next[bank + 9] = visits;
       next[bank + 10] = maturity;
     }
+  }
+  const growthKeys = changes.growthMistakes !== undefined || changes.foodCount !== undefined ||
+    changes.foodHistory !== undefined || changes.growthTimer !== undefined || changes.normalizeDna;
+  if (growthKeys && !v9Fields) {
+    throw new Error('当前 ROM 未通过 V9 成长结构验证，禁止写入成长条件字段');
+  }
+  if (changes.normalizeDna) {
+    // Mirror the stock DNA initialiser called by the majority helper: set the
+    // six-field marker, optionally remap old ids for group 1, and clear the
+    // native buffer.  The planner uses this before exact DNA-majority edits.
+    v9InitializeNativeGroupData(next);
+  }
+  if (changes.growthMistakes !== undefined) {
+    next[0x147] = editorNumber(changes.growthMistakes, MAX_MISTAKES);
+  }
+  if (changes.foodCount !== undefined) {
+    const count = editorNumber(changes.foodCount, 4);
+    next[0x142] = count;
+  }
+  if (changes.foodHistory !== undefined) {
+    if (!Array.isArray(changes.foodHistory) || changes.foodHistory.length > 4) {
+      throw new Error('最近饮食记录格式错误');
+    }
+    changes.foodHistory.forEach((food, index) => {
+      next[0x143 + index] = editorNumber(food, 17);
+    });
+  }
+  if (changes.growthTimer !== undefined) {
+    const value = Number(changes.growthTimer);
+    if (!Number.isInteger(value) || value < 0 || value > 0xFFFFFFFF) {
+      throw new Error('成长计时器必须是 32 位无符号整数');
+    }
+    w32(next, 0x15C, value);
   }
   if (changes.cells) {
     const known = cellIdsFor(next, family, config);
