@@ -305,16 +305,16 @@
             <h3>角色外观</h3>
             <div class="modifier-preview-pair">
               <figure class="modifier-preview-card">
-                <canvas id="modPreviewBefore" width="128" height="128"></canvas>
+                <canvas id="modPreviewBefore" width="128" height="128" aria-label="修改前角色预览" title="长按放大预览"></canvas>
                 <figcaption id="modPreviewBeforeLabel">修改前</figcaption>
               </figure>
               <figure class="modifier-preview-card">
-                <canvas id="modPreviewAfter" width="128" height="128"></canvas>
+                <canvas id="modPreviewAfter" width="128" height="128" aria-label="修改后角色预览" title="长按放大预览"></canvas>
                 <figcaption id="modPreviewAfterLabel">修改后</figcaption>
               </figure>
             </div>
             <p class="setting-help" id="modPreviewStatus">正在从本地 ROM 生成预览…</p>
-            <p class="setting-help">预览优先从你本机 ROM 解码，完全离线、不上传，游戏素材也不会提交到代码仓库或缓存。</p>
+            <p class="setting-help">预览优先从你本机 ROM 解码，完全离线、不上传，游戏素材也不会提交到代码仓库或缓存。长按任一预览图可放大查看（静态，仅在本机内存中解码）。</p>
             <div class="modifier-grid">
               <label class="modifier-field" for="modChar">角色（含阶段）
                 <select id="modChar"></select>
@@ -338,7 +338,7 @@
             <div class="modifier-action-panel">
               <div class="modifier-action-stage-wrap">
                 <div class="modifier-action-stage-frame">
-                  <canvas id="modActionStage" width="128" height="128" aria-label="角色动作预览"></canvas>
+                  <canvas id="modActionStage" width="128" height="128" aria-label="角色动作预览" title="长按放大预览"></canvas>
                 </div>
                 <div class="modifier-action-stage-info">
                   <p class="setting-help" id="modActionStatus" aria-live="polite">正在读取角色动作…</p>
@@ -384,16 +384,16 @@
           <section class="settings-section" id="modSignBox" hidden>
             <h3>星座遗传 · V9</h3>
             <div class="modifier-grid">
-              <label class="modifier-field" for="modSign">当前星座血统（q+0xFC4）
+              <label class="modifier-field" for="modSign">当前星座血统
                 <select id="modSign"></select>
               </label>
             </div>
             <div class="inline-actions">
               <button id="btnModSignSync" class="secondary small" type="button">身体与血统一键同步</button>
             </div>
-            <p class="setting-help" id="modSignHelp">星座血统 0 为无，1–12 对应白羊到双鱼。血统只决定星座 Kid/Young/Adult 成长路线，不会改写原版眼睛基因或身体颜色基因。</p>
+            <p class="setting-help" id="modSignHelp">星座血统 0 为无，1–12 对应白羊到双鱼。血统只决定星座幼年期/少年期/成年期的成长路线，不会改写原版眼睛基因或身体颜色基因。</p>
             <p class="setting-help" id="modSignNext">正在读取星座血统…</p>
-            <p class="setting-help">限制：V9 的星座 Kid/Young/Adult 固定立绘已经画出该星座的眼睛与配色，因此原版眼睛/颜色基因即使被遗传，也不会改变这些星座立绘的外观；非星座血统的原版角色仍按原版外观显示。</p>
+            <p class="setting-help">限制：V9 的星座幼年期/少年期/成年期固定立绘已经画出该星座的眼睛与配色，因此原版眼睛/颜色基因即使被遗传，也不会改变这些星座立绘的外观；非星座血统的原版角色仍按原版外观显示。</p>
           </section>
         </section>
 
@@ -418,7 +418,7 @@
               <select id="modField"></select>
             </label>
             <p class="setting-help" id="modFieldHelp">正在读取当前区域…</p>
-            <p class="setting-help" id="modAreaProgressHelp">V9 新增区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数与生态成熟度可单独修改。前六个原版区域没有这套独立 bank。</p>
+            <p class="setting-help" id="modAreaProgressHelp">V9 新增区域 6–10 使用独立的到访与生态成熟度；前六个原版区域没有这套独立进度。</p>
             <div id="modAreaProgress"></div>
             <div class="inline-actions">
               <button type="button" class="secondary small" data-atlas>独立地图试玩 · 向导角色</button>
@@ -428,14 +428,14 @@
 
         <section class="settings-panel" data-settings-panel="dna" id="settingsPanelDna">
           <section class="settings-section">
-            <h3>Field DNA / Cell</h3>
+            <h3>区域DNA / Cell</h3>
             <div class="modifier-grid">
               <label class="modifier-field" for="modLevel">等级 / 星球等级（0–10）
                 <input id="modLevel" type="number" min="0" max="10" step="1" inputmode="numeric">
               </label>
             </div>
             <div id="modCells" class="modifier-grid"></div>
-            <p class="setting-help" id="modCellsHelp">field DNA/Cell 列表决定宠物可用的区域/基因。原版 Tropical/Glacier ROM 只有 Tropical、Glacier、Forest 三个；Land、Water、Sky 六区域切换需要经过验证的六区域结构。</p>
+            <p class="setting-help" id="modCellsHelp">区域DNA/Cell 列表决定宠物可用的区域/基因。原版 Tropical/Glacier ROM 只有 Tropical、Glacier、Forest 三个；Land、Water、Sky 六区域切换需要经过验证的六区域结构。</p>
             <div id="modPlanetBox" class="modifier-planets" hidden>
               <label class="modifier-field" for="modPlanet">当前星球
                 <select id="modPlanet"></select>
@@ -446,7 +446,7 @@
                 <label class="modifier-check"><input id="modPlanetAccess2" type="checkbox"> Tamagotchi Planet</label>
               </div>
             </div>
-            <p class="setting-help">V9 提供 11 个独立区域 ID，每项是数量而不是互斥开关，总数上限为 11。这里只改当前 Tama 的 field DNA/Cell，不会改动图鉴登记位。</p>
+            <p class="setting-help">V9 提供 11 个独立区域 ID，每项是数量而不是互斥开关，总数上限为 11。这里只改当前 Tama 的区域DNA/Cell，不会改动图鉴登记位。</p>
           </section>
         </section>
 
@@ -516,7 +516,7 @@
               <button id="btnSignTreeNextGen" class="secondary small" type="button">保留身体并设置下一代血统</button>
               <button id="btnSignTreeRestore" class="secondary small" type="button">恢复修改前状态</button>
             </div>
-            <p class="setting-help" id="modSignTreeHelp">星座形态来自本机 ROM。快捷操作只修改当前表单；“应用高级修改”后才写入，并先自动备份。</p>
+            <p class="setting-help" id="modSignTreeHelp">星座形态来自本机 ROM。快捷操作只修改当前表单；“应用高级修改”后才写入，并先自动备份。长按星座角色图片可放大预览。</p>
             <p class="setting-help">重要：成年星座形态（4200–4211）在游戏运行时会按当前身体重新同步星座血统；带有星座身体的幼年/少年形态在培育下一代时也会用当前身体的星座覆盖血统。保留身体修改下一代血统只对非星座身体可靠。若当前选中的是星座身体，相关操作会给出限制提示，不承诺永久生效。</p>
           </section>
           <p class="setting-help" id="modGrowthFallback">未检测到 V9 成长表；成长预测仅适用于已确认的 V9 ROM。</p>
@@ -694,7 +694,7 @@
             <h3>关于</h3>
             <p class="setting-help">ggpt 是一个非官方粉丝项目，与 Bandai 无关。模拟器核心来自 <a href="https://github.com/infinition/capybara" target="_blank" rel="noopener">Capybara</a>（GPL-3.0）；存档修改器的字段布局、CRC、角色/道具目录扫描、Tama File/任务模型和外观重建补丁参考 TamaParadiseModifier、<a href="https://github.com/x43x61x69/ParaLab" target="_blank" rel="noopener">ParaLab</a> 与 <a href="https://github.com/mameise/Paramix-Studio" target="_blank" rel="noopener">Paramix Studio</a>（GPL-3.0-or-later）。本页面不包含 ROM、存档或设备密钥。</p>
             <p class="setting-help">角色预览与场景缩略图在你本机的浏览器中从 ROM 解码，默认不上传；游戏素材不随仓库发布或进入 Service Worker 缓存。</p>
-            <p class="setting-help"><a href="./MODIFIER.md" target="_blank" rel="noopener">修改器实现与限制</a> · <a href="./V9-ADAPTER.md" target="_blank" rel="noopener">V9 适配报告</a> · <a href="./analysis/Paramix-Studio.md" target="_blank" rel="noopener">Paramix 分析</a> · <a href="./analysis/ParaLab.md" target="_blank" rel="noopener">ParaLab 分析</a> · <a href="https://github.com/syoukyokuto/ggpt" target="_blank" rel="noopener">源代码仓库</a> · <a href="./THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">许可与第三方声明</a> · <a href="./LICENSE" target="_blank" rel="noopener">GPL-3.0</a></p>
+            <p class="setting-help"><a href="./MODIFIER.md" target="_blank" rel="noopener">修改器实现与限制</a> · <a href="./V9-ADAPTER.md" target="_blank" rel="noopener">V9 适配报告</a> · <a href="./V9.1-REPORT.md" target="_blank" rel="noopener">V9.1 修复与增强报告</a> · <a href="./V10-CAPACITY.md" target="_blank" rel="noopener">V10 容量分析（仅提案）</a> · <a href="./analysis/Paramix-Studio.md" target="_blank" rel="noopener">Paramix 分析</a> · <a href="./analysis/ParaLab.md" target="_blank" rel="noopener">ParaLab 分析</a> · <a href="https://github.com/syoukyokuto/ggpt" target="_blank" rel="noopener">源代码仓库</a> · <a href="./THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">许可与第三方声明</a> · <a href="./LICENSE" target="_blank" rel="noopener">GPL-3.0</a></p>
           </section>
         </section>
       </div>
@@ -772,6 +772,22 @@
         <canvas id="regionSceneCanvas" width="512" height="512"></canvas>
       </div>
       <p class="setting-help" id="regionSceneCaption"></p>
+    </div>
+  </dialog>
+
+  <dialog id="imagePreviewDialog" class="modal wide-modal image-preview-modal" aria-labelledby="imagePreviewTitle">
+    <div class="modal-head">
+      <div>
+        <div class="modal-kicker">本机 ROM · 静态放大预览 · 不保存</div>
+        <h2 id="imagePreviewTitle">放大预览</h2>
+      </div>
+      <button class="modal-close" type="button" data-close="imagePreviewDialog" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="image-preview-stage">
+        <canvas id="imagePreviewCanvas" width="128" height="128" aria-label="放大预览画布"></canvas>
+      </div>
+      <p class="setting-help" id="imagePreviewCaption"></p>
     </div>
   </dialog>
 

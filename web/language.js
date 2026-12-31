@@ -1,3 +1,4 @@
+import { v91Labels, v91DynamicLabel } from './language-v91.js';
 const labels = {
   "健康时，快乐达到 10 会出现花雨和流星，饱食达到 3 会引来鱼群和列车，清洁达到 2 会点亮极光。数值取自最近的游戏存档页。": "健康時、幸福10で花吹雪と流星、満腹3で魚群と列車、清潔2でオーロラが現れます。最新のゲーム内セーブから取得します。",
   "原版宠物 · 地图实验": "ゲーム内のペット · マップ実験",
@@ -322,9 +323,14 @@ Object.assign(labels, {
   "当前版本的任务使用 Neon 独立进度结构，暂不支持直接修改。": "このバージョンのタスクは Neon 独自の進行構造を使うため、直接変更には未対応です。",
   "当前角色不是 V9 星座形态，血统同步为无": "現在のキャラクターは V9 星座形態ではないため、血統をなしに同期します",
 });
+Object.assign(labels, v91Labels);
 const key = 'ggpt-language';
 let ja = false;
 try { ja = localStorage.getItem(key) === 'ja'; } catch {}
+
+export function isJapaneseLanguage() {
+  return ja;
+}
 const originals = new WeakMap();
 
 function dynamicLabel(label) {
@@ -407,7 +413,67 @@ function dynamicLabel(label) {
       + `Field DNA の多数結果：${majority}`
       + `${m[14] !== undefined ? ` · 新エリア成熟度 ${m[14]}` : ''}`;
   }
+  const deep = (text) => labels[text] || dynamicLabel(text) || text;
+  const v91 = v91DynamicLabel(label, { translated, signName, deep });
+  if (v91) return v91;
+  // Composite dialogs join several complete sentences with newlines or
+  // semicolons.  Translate each complete part when the whole label has no
+  // dedicated rule, so new confirmation copy composes automatically.
+  // Prefer full stops over semicolons: integrity details contain both, and
+  // semicolon-first splitting would tear complete sentences in half.  Full
+  // stops are kept on each part so rules/dictionary entries that include the
+  // final punctuation still match without re-queuing the same sentence.
+  for (const separator of ['\n', '。', '；']) {
+    if (!label.includes(separator)) continue;
+    const parts = separator === '。'
+      ? (label.match(/[^。]+。?/g) || [label])
+      : label.split(separator);
+    if (separator === '。' && parts.length === 1 && parts[0].endsWith('。')) {
+      const bare = parts[0].slice(0, -1);
+      const value = labels[bare] || dynamicLabel(bare);
+      if (value) return value.endsWith('。') ? value : `${value}。`;
+    }
+    if (parts.length < 2) continue;
+    let changed = false;
+    const join = (list) => list.join(separator === '。' ? '' : separator);
+    const output = [];
+    let index = 0;
+    while (index < parts.length) {
+      let grouped = null;
+      // Some translated sentences span more than one full stop.  Prefer the
+      // longest existing dictionary chunk so splitting does not hide them.
+      for (let end = parts.length - 1; end >= index; end--) {
+        const chunk = join(parts.slice(index, end + 1));
+        if (chunk === label) continue;
+        if (labels[chunk]) { grouped = [labels[chunk], end + 1]; break; }
+      }
+      if (grouped) {
+        output.push(grouped[0]);
+        index = grouped[1];
+        changed = true;
+        continue;
+      }
+      const part = parts[index];
+      if (!part.trim() || part === separator) {
+        output.push(part);
+        index++;
+        continue;
+      }
+      const value = labels[part] || dynamicLabel(part);
+      if (value) { output.push(value); changed = true; }
+      else output.push(part);
+      index++;
+    }
+    if (changed) return join(output);
+  }
   return null;
+}
+
+// Exposed for offline/UI translation regression checks.  This is the same
+// lookup the DOM translator uses for a text node.
+export function translateLabelText(value) {
+  const label = String(value ?? '').trim();
+  return labels[label] || dynamicLabel(label) || label;
 }
 
 function translate(node) {

@@ -64,6 +64,10 @@ The H717 port and wrapper add:
   only the verified save fields and the standalone appearance rebuild patch; it
   does not install the Paramix device menu, its AUTO CARE care-tick hook, its
   POINTS NEVER DROP runtime patch, or its six-field/shop ROM patches.
+  V9.1 action previews use the semantic pose names from Paramix Studio 1.7.8
+  `BODY_POSE_MAP` as a selection reference (`web/character-actions.js`). Those
+  names are not firmware strings and carry no ROM animation timing; the ROM
+  layers are decoded locally from the user's own copy.
 
 ## TamaParaGenerator v2 (reference only)
 

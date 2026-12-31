@@ -248,7 +248,7 @@ function buildGrowthConditions(page, context) {
   conditions.push(growthCondition(
     'region', '当前区域', `${region + 1}. ${V9_GROWTH_REGION_NAMES[region] || region}`,
     extra ? '新区域成长路线' : '原版区域成长路线', 'ok',
-    extra ? '新区域的 Kid/Young/Adult 使用独立路线；成人成熟生态需要该区域成熟度 3。' : '',
+    extra ? '新区域的幼年期/少年期/成年期使用独立路线；成年期的成熟生态需要该区域成熟度 3。' : '',
   ));
   const majorityText = majority.majority === 3
     ? '没有生态项达到 4 个'
@@ -258,7 +258,7 @@ function buildGrowthConditions(page, context) {
     majorityText, stage === 2 ? '至少一个生态项达到 4 个' : '幼体阶段才会使用',
     stage === 2 ? (majority.majority !== 3 ? 'ok' : 'fail') : 'ok',
     stage === 2 && majority.majority === 3
-      ? '满足这项才能进入 Kid 路线，否则会先变成 4017，星座血统也不能绕过。'
+      ? '满足这项才能进入幼年期路线，否则会先变成 4017，星座血统也不能绕过。'
       : (stage === 2 ? '已满足幼体到少年前阶段的 DNA 多数门槛。' : '当前阶段不检查区域DNA多数。'),
   ));
   conditions.push(growthCondition(

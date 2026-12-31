@@ -11,6 +11,7 @@ import {
   findSettingsPageInSave, settingsPageLabel,
 } from './save-inspect.js';
 import { AudioEngine } from './audio.js';
+import { isJapaneseLanguage } from './language.js';
 import {
   COLOR_NAMES, colorEntries, renderTama, renderThumbnail,
   setLocalArtProvider, paintArtView,
@@ -67,6 +68,7 @@ for (const id of [
   'modAreaProgress', 'modAreaProgressHelp', 'modPlanetBox',
   'modRegionThumbs', 'modRegionHelp',
   'regionSceneDialog', 'regionSceneCanvas', 'regionSceneTitle', 'regionSceneCaption',
+  'imagePreviewDialog', 'imagePreviewCanvas', 'imagePreviewTitle', 'imagePreviewCaption',
   'modRegionInitBox', 'modRegionInitHelp', 'btnModRegionInit',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
@@ -577,6 +579,13 @@ function saveIntegrityCheck(checks, key, label, status, detail) {
   checks.push({ key, label, status, detail });
 }
 
+function regionInitStatusName(status) {
+  return {
+    initialized: '已初始化', pristine: '新区域（尚未初始化）', 'needs-repair': '需要修复',
+    unknown: '无法确认', unsupported: '不支持',
+  }[status] || status;
+}
+
 function buildSaveIntegrityChecks(parsed, info) {
   const checks = [];
   const meta = state.romMeta;
@@ -653,7 +662,7 @@ function buildSaveIntegrityChecks(parsed, info) {
       details.push('旧区域DNA初始化标记待处理；游戏在下次 DNA 多数判定或区域交换时会按原生规则整理旧编号。');
     }
     if (!details.length) {
-      details.push(`区域结构 ${regionInit.status} · 当前区域 #${(regionInit.currentRegion ?? 0) + 1} · 五个新区域进度已通过检查。`);
+      details.push(`区域结构 ${regionInitStatusName(regionInit.status)} · 当前区域 #${(regionInit.currentRegion ?? 0) + 1} · 五个新区域进度已通过检查。`);
     }
     saveIntegrityCheck(checks, 'regions', 'V9 区域初始化与进度', status, details.join('；'));
   } else if (info) {
@@ -1280,21 +1289,131 @@ function renderSettings() {
 }
 
 const SETTINGS_TABS = ['pet', 'look', 'sign', 'world', 'dna', 'book', 'economy', 'growth', 'backup', 'advanced'];
+const settingsScrollPositions = new Map();
 const SETTINGS_TAB_KEY = 'ggpt-settings-tab';
+
+function ensureSettingsTabVisible(button) {
+  const nav = button?.closest('.settings-tabs');
+  if (!nav) return;
+  const left = button.offsetLeft - nav.offsetLeft;
+  const right = left + button.offsetWidth;
+  if (left < nav.scrollLeft) nav.scrollLeft = Math.max(0, left - 8);
+  else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth + 8;
+}
+
+// Long press is an enhancement, never the only way to reach a feature: every
+// action it exposes also has a regular button.  It suppresses only the click
+// that belongs to the same press, so the next tap still selects normally.
+function bindLongPressPreview(element, handler, delay = 520) {
+  if (!element) return;
+  let timer = null;
+  let start = null;
+  let fired = false;
+  let resetTimer = null;
+  const clear = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    start = null;
+  };
+  element.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    clear();
+    fired = false;
+    start = { x: event.clientX, y: event.clientY };
+    timer = setTimeout(() => {
+      timer = null;
+      fired = true;
+      try { navigator.vibrate?.(8); } catch (_) { /* optional */ }
+      handler(event);
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => { fired = false; resetTimer = null; }, 700);
+    }, delay);
+  });
+  element.addEventListener('pointermove', (event) => {
+    if (!timer || !start) return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) clear();
+  });
+  element.addEventListener('pointerup', clear);
+  element.addEventListener('pointercancel', clear);
+  element.addEventListener('pointerleave', clear);
+  element.addEventListener('click', (event) => {
+    if (!fired) return;
+    event.preventDefault();
+    event.stopPropagation();
+    fired = false;
+  }, true);
+}
+
+function openImagePreviewFromCanvas(source, options = {}) {
+  if (!source || !source.width || !source.height) return;
+  const canvas = dom.imagePreviewCanvas;
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingEnabled = false;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(source, 0, 0);
+  dom.imagePreviewTitle.textContent = options.title || '放大预览';
+  dom.imagePreviewCaption.textContent = options.caption || '这是源图片的静态放大，不会写入存档。';
+  if (!dom.imagePreviewDialog.open) dom.imagePreviewDialog.showModal();
+}
+
+function openAppearancePreview(after) {
+  const source = after ? dom.modPreviewAfter : dom.modPreviewBefore;
+  const label = after ? dom.modPreviewAfterLabel.textContent : dom.modPreviewBeforeLabel.textContent;
+  openImagePreviewFromCanvas(source, {
+    title: `角色预览 · ${label || (after ? '修改后' : '修改前')}`,
+    caption: '从本机 ROM 解码的角色合成预览（静态放大）。实际游戏画面会按游戏自身的动作与场景时序绘制。',
+  });
+}
+
+function openModifierActionPreview() {
+  openImagePreviewFromCanvas(dom.modActionStage, {
+    title: '动作预览 · 静态放大',
+    caption: '这是当前预览画面的静态快照；播放节奏由本工具设定，不是原版时序。',
+  });
+}
+
+function bindImageLongPressPreviews() {
+  bindLongPressPreview(dom.modPreviewBefore, () => openAppearancePreview(false));
+  bindLongPressPreview(dom.modPreviewAfter, () => openAppearancePreview(true));
+  bindLongPressPreview(dom.modActionStage, () => openModifierActionPreview());
+}
+
+function setupVisualViewportHeight() {
+  const viewport = window.visualViewport;
+  const update = () => {
+    const height = viewport?.height || window.innerHeight;
+    if (Number.isFinite(height) && height > 0) {
+      document.documentElement.style.setProperty('--app-vvheight', `${Math.round(height)}px`);
+    }
+  };
+  update();
+  viewport?.addEventListener('resize', update);
+  viewport?.addEventListener('scroll', update);
+  window.addEventListener('orientationchange', () => setTimeout(update, 120));
+  window.addEventListener('resize', update);
+}
 
 function selectSettingsTab(name, persist = true) {
   if (!SETTINGS_TABS.includes(name)) name = 'pet';
+  const previous = dom.settingsDialog.querySelector('[data-settings-tab].selected')?.dataset.settingsTab || null;
+  let selectedButton = null;
   for (const button of dom.settingsDialog.querySelectorAll('[data-settings-tab]')) {
     const selected = button.dataset.settingsTab === name;
     button.classList.toggle('selected', selected);
     button.setAttribute('aria-selected', String(selected));
     button.tabIndex = selected ? 0 : -1;
+    if (selected) selectedButton = button;
   }
   for (const panel of dom.settingsDialog.querySelectorAll('[data-settings-panel]')) {
     panel.hidden = panel.dataset.settingsPanel !== name;
   }
   const body = dom.settingsDialog.querySelector('.modal-body');
-  if (body) body.scrollTop = 0;
+  if (body && previous !== name) {
+    if (previous) settingsScrollPositions.set(previous, body.scrollTop);
+    body.scrollTop = settingsScrollPositions.get(name) || 0;
+  }
+  if (selectedButton) ensureSettingsTabVisible(selectedButton);
   if (persist) {
     try { localStorage.setItem(SETTINGS_TAB_KEY, name); } catch (_) { /* ignore */ }
   }
@@ -1953,7 +2072,7 @@ async function removeSlot(slot) {
     if (wasActive) {
       let next = [...state.saves].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
       if (!next) {
-        next = await createSaveRecord(state.romMeta.id, uniqueSaveName('我的拓麻歌子'), null);
+        next = await createSaveRecord(state.romMeta.id, uniqueSaveName(isJapaneseLanguage() ? 'わたしのたまごっち' : '我的拓麻歌子'), null);
       }
       state.activeSlotId = next.id;
       state.settings.slotId = next.id;
@@ -2098,11 +2217,11 @@ function updateV9SignHint() {
   if (base) {
     const nextId = base + sign - 1;
     if (stage === 2) {
-      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：满足 field DNA 多数门槛后，下一阶段为 ${modifierCharacterName(info, nextId)}（Kid）；没有 slot 达到 4 个时会先走 4017，血统不能绕过。`;
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：满足区域DNA 多数门槛后，下一阶段为 ${modifierCharacterName(info, nextId)}（幼年期）；没有任何生态项达到 4 个时会先走 4017，血统不能绕过。`;
     } else if (stage === 3) {
-      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：成长计时未达到 V9 的 0x189C0 阈值时，下一阶段为 ${modifierCharacterName(info, nextId)}（Young）；达到阈值会走 4017，血统不能绕过。`;
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：成长计时未达到 V9 的阈值时，下一阶段为 ${modifierCharacterName(info, nextId)}（少年期）；达到阈值会走 4017，血统不能绕过。`;
     } else {
-      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：下一阶段（Adult）为 ${modifierCharacterName(info, nextId)}。`;
+      dom.modSignNext.textContent = `${v9SignName(sign)} 血统：下一阶段（成年期）为 ${modifierCharacterName(info, nextId)}。`;
     }
   } else {
     dom.modSignNext.textContent = `${v9SignName(sign)} 血统：当前阶段 ${stage ?? '未知'}，下一阶段将由 V9 星座路线决定。`;
@@ -2192,6 +2311,7 @@ async function renderModifierSignTree(info, busy) {
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 64;
+    canvas.title = '长按放大预览';
     const title = document.createElement('strong');
     title.textContent = `${stage.nameZh} / ${stage.nameJa} · #${id}`;
     const constellation = document.createElement('span');
@@ -2207,6 +2327,10 @@ async function renderModifierSignTree(info, busy) {
       obtained.textContent = held ? '当前持有（此阶段不登记图鉴）' : '当前未持有（此阶段不登记图鉴）';
     }
     card.append(canvas, title, constellation, obtained);
+    bindLongPressPreview(canvas, () => openImagePreviewFromCanvas(canvas, {
+      title: `星座形态 · ${title.textContent}`,
+      caption: `这是本机 ROM 的 ${canvas.width}×${canvas.height} 原始像素静态放大，不会写入表单或存档。`,
+    }));
     card.addEventListener('click', () => {
       if (!state.modifierBusy && info.pet?.alive && info.appearance?.supported) {
         selectModifierSignTreeStage(stage.stage);
@@ -2895,8 +3019,11 @@ async function renderModifierRegionThumbnails(info) {
       select.type = 'button';
       select.className = 'modifier-scene-select';
       select.disabled = !enabled;
-      select.title = `切换当前区域：${name}`;
+      select.title = `切换当前区域：${name}；长按查看完整地图`;
       select.setAttribute('aria-label', select.title);
+      bindLongPressPreview(select, () => {
+        if (scene.status === 'available' && scene.preview) void openModifierSceneAtlas(scene);
+      });
       if (scene.preview) {
         const canvas = document.createElement('canvas');
         paintArtView(canvas, scene.preview);
@@ -2980,7 +3107,7 @@ async function renderModifierRegionThumbnails(info) {
       '场景图读取自本机 ROM 的 512×512 背景图集；卡片上的 128×128 是地形层预览，不含宠物、天气、场景互动与 HUD，不是实机截图。'
       + 'Tropical、Glacier、Forest 使用原版图集；Sakura 至 Future City 是 V9 ROM 内的重制图集，不是独立官方美术。'
       + 'Land、Water、Sky 在此 V9 ROM 中只有单色占位背景，实机会显示异常，因此标记为“无可用背景”，不能用其他区域冒充。'
-      + '点选场景可切换当前区域，应用前不会写入；完整地图只在本机内存解码，不上传也不保存。';
+      + '点选场景可切换当前区域，应用前不会写入；长按场景图片可直接打开完整地图。完整地图只在本机内存解码，不上传也不保存。';
   } catch (error) {
     if (seq !== state.modifierRegionSeq) return;
     dom.modRegionHelp.textContent = `当前 ROM 或本机浏览器无法解码区域背景图集（${error?.message || error}）；区域文字选择仍可正常使用。`;
@@ -3105,7 +3232,7 @@ function modifierFieldHelp(info) {
     if (mapped) mappingNote = `${info.pet.characterName || '#' + info.pet.characterId} → ${modifierCharacterName(info, mapped)}`;
   }
   return `${fieldText}${levelNote}。原版在星球等级 4、青年期前可从游戏 care 菜单的 Fields 切换，成体后锁定。`
-    + `本修改器会直接改写当前区域，并把当前 Tama 映射到目标区域的同位置角色（${mappingNote}）、清空 field DNA/Cell、更新当前 Tama File；应用前会自动备份。`;
+    + `本修改器会直接改写当前区域，并把当前 Tama 映射到目标区域的同位置角色（${mappingNote}）、清空区域DNA/Cell、更新当前 Tama File；应用前会自动备份。`;
 }
 
 function applyModifierFieldMapping() {
@@ -3585,9 +3712,37 @@ async function renderModifierColorSwatches(info) {
   }
 }
 
+function modifierDraftCount() {
+  if (!state.modifierAdvancedDirty || !state.modifierInfo) return null;
+  try {
+    const draft = readModifierAdvancedForm();
+    // Region initialization notes describe automatic safety work, not extra
+    // user edits, so they do not inflate the pending-change count.
+    const labels = draft.labels.filter((text) => !(
+      text.startsWith('自动补写 V9') || text.startsWith('自动建立 V9') ||
+      text.startsWith('首次切换原生区域组')
+    ));
+    return { count: labels.length, labels };
+  } catch (_) {
+    return null;
+  }
+}
+
 function syncModifierDraftUI() {
   const dirty = state.modifierAdvancedDirty;
-  if (dom.modAdvancedDirtyHint) dom.modAdvancedDirtyHint.hidden = !dirty;
+  if (dom.modAdvancedDirtyHint) {
+    dom.modAdvancedDirtyHint.hidden = !dirty;
+    if (dirty) {
+      const draft = modifierDraftCount();
+      dom.modAdvancedDirtyHint.dataset.count = String(draft?.count || 0);
+      dom.modAdvancedDirtyHint.textContent = draft?.count
+        ? `已修改 ${draft.count} 项：${draft.labels.slice(0, 3).join('；')}${draft.count > 3 ? ' 等' : ''}`
+        : '高级表单有未应用的修改。请应用或点击“放弃修改”。';
+    } else {
+      delete dom.modAdvancedDirtyHint.dataset.count;
+      dom.modAdvancedDirtyHint.textContent = '高级表单有未应用的修改。请应用或点击“放弃修改”。';
+    }
+  }
   if (dom.btnModAdvancedReset) {
     dom.btnModAdvancedReset.disabled = state.modifierBusy || !state.modifierInfo || !dirty;
   }
@@ -3807,7 +3962,7 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modCellsHelp.textContent = v9
       ? `V9 提供 11 个区域基因/Cell：${names}；每项可独立计数，总和不能超过 11。`
       : info.sixField
-        ? `当前检测到六区域补丁标记（${names}）；field DNA/Cell 数量总和不能超过 11。`
+        ? `当前检测到六区域补丁标记（${names}）；区域DNA/Cell 数量总和不能超过 11。`
         : `当前 ROM 提供 ${info.cells.ids.length} 个基因/Cell 区域：${names}；数量总和不能超过 11。Land/Water/Sky 六区域切换需要六区域 ROM 合并补丁和其他来源固件。`;
   } else {
     dom.modCellsHelp.textContent = '当前存档没有可识别的生态区域列表。';
@@ -3818,7 +3973,7 @@ function renderModifierAdvancedInfo(info, busy) {
   dom.modAreaProgressHelp.hidden = !v9;
   if (v9 && Array.isArray(info.regions)) {
     const writes = info.regions.filter((region) => region.writes);
-    dom.modAreaProgressHelp.textContent = 'V9 新区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数记录访问次数、不参与成长判定，生态成熟度用于成人的成熟生态分支。前六个原版区域没有这套独立进度。修改器直接切换默认不计为到访。';
+    dom.modAreaProgressHelp.textContent = 'V9 新区域 6–10 使用独立的到访与生态成熟度；到访次数只记录访问次数、不参与成长判定，生态成熟度用于成人的成熟生态分支。前六个原版区域没有这套独立进度。修改器直接切换默认不计为到访。';
     for (const region of info.regions) {
       const row = document.createElement('div');
       row.className = 'modifier-area-row';
@@ -3829,7 +3984,7 @@ function renderModifierAdvancedInfo(info, busy) {
       if (!region.writes) {
         const note = document.createElement('span');
         note.className = 'modifier-area-note';
-        note.textContent = '原版路线 · 无独立 bank';
+        note.textContent = '原版路线 · 无独立到访/成熟度';
         row.append(note);
       } else {
         const makeInput = (field, labelText, min, max, value) => {
@@ -3856,7 +4011,7 @@ function renderModifierAdvancedInfo(info, busy) {
       }
       dom.modAreaProgress.append(row);
     }
-    if (!writes.length) dom.modAreaProgressHelp.textContent = '当前 V9 存档没有可写的区域进度 bank。';
+    if (!writes.length) dom.modAreaProgressHelp.textContent = '当前 V9 存档没有可写的区域独立进度。';
   } else {
     dom.modAreaProgressHelp.textContent = '当前版本没有 V9 新区域独立进度。';
   }
@@ -4119,7 +4274,11 @@ async function createModifierBackup(purpose = 'pre-change') {
   const current = activeSlot();
   if (!current || !current.data) throw new Error('当前存档没有可备份的内容');
   const manual = purpose === 'restore-point';
-  const name = uniqueSaveName(`${manual ? '恢复点' : '修改前备份'} ${formatDate(Date.now())}`);
+  const japanese = isJapaneseLanguage();
+  const prefix = manual
+    ? (japanese ? '復元ポイント' : '恢复点')
+    : (japanese ? '変更前バックアップ' : '修改前备份');
+  const name = uniqueSaveName(`${prefix} ${formatDate(Date.now())}`);
   const copy = await createSaveRecord(
     current.romId, name, current.data.slice(0), current.savedAt || Date.now(),
     { guestSeconds: current.guestSeconds, purpose: manual ? 'restore-point' : 'pre-change' },
@@ -4533,7 +4692,7 @@ function readModifierAdvancedForm() {
     if (changed) {
       changes.cells = counts;
       const allZero = counts.every(([, value]) => value === 0);
-      labels.push(fieldChanged && allZero ? 'field DNA/Cell 清空' : '生态区域数量');
+      labels.push(fieldChanged && allZero ? '区域DNA/Cell 清空' : '生态区域数量');
     }
   }
 
@@ -4960,7 +5119,7 @@ async function importRomFromSelection() {
       }
       if (!chosen) chosen = [...romSaves].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     } else {
-      chosen = await createSaveRecord(romId, uniqueSaveName('我的拓麻歌子'), null);
+      chosen = await createSaveRecord(romId, uniqueSaveName(isJapaneseLanguage() ? 'わたしのたまごっち' : '我的拓麻歌子'), null);
       romSaves = [chosen];
     }
 
@@ -5003,7 +5162,7 @@ async function restoreSession() {
   state.romMeta = metadataFromRecord(rom);
   let saves = await listSaves(rid);
   if (!saves.length) {
-    const slot = await createSaveRecord(rid, uniqueSaveName('我的拓麻歌子'), null);
+    const slot = await createSaveRecord(rid, uniqueSaveName(isJapaneseLanguage() ? 'わたしのたまごっち' : '我的拓麻歌子'), null);
     saves = [slot];
   }
   let chosen = saves.find((s) => s.id === state.settings.slotId) || null;
@@ -5619,6 +5778,16 @@ async function exitFocus() {
 
 function bindAppEvents() {
   setupSettingsTabs();
+  setupVisualViewportHeight();
+  bindImageLongPressPreviews();
+  dom.settingsDialog.addEventListener('focusin', (event) => {
+    const target = event.target;
+    if (!target.matches?.('input:not([type="checkbox"]):not([type="radio"]), select, textarea')) return;
+    if (!window.matchMedia('(pointer: coarse)').matches) return;
+    setTimeout(() => {
+      if (document.activeElement === target) target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 180);
+  });
   dom.btnSaves.addEventListener('click', () => openDialog('savesDialog'));
   dom.btnSettings.addEventListener('click', () => openDialog('settingsDialog'));
   dom.btnQuickSave.addEventListener('click', () => { void manualSave(); });

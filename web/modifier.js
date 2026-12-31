@@ -489,7 +489,7 @@ export function analyzeV9RegionInitialization(page, family = 'gen3', features = 
     issues.push('V9 区域结构无法确认；为避免覆盖未知数据，禁止自动改写');
   }
   if (status === 'initialized' && !bankValuesValid) {
-    issues.push('区域进度 bank 存在越界值；可逐项改回有效范围，初始化标记不会被清除');
+    issues.push('区域独立进度存在越界值；可逐项改回有效范围，初始化标记不会被清除');
   }
   return {
     supported: true,

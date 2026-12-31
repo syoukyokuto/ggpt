@@ -1,6 +1,6 @@
 // Offline app-shell cache.  User ROMs and saves live in IndexedDB and are never
 // fetched by this service worker or sent anywhere.
-const VERSION = 'ggpt-web-v23';
+const VERSION = 'ggpt-web-v24';
 const ASSETS = [
   './',
   './index.html',
@@ -17,8 +17,13 @@ const ASSETS = [
   './audio.js',
   './modifier.js',
   './growth.js',
+  './growth-target.js',
   './romart.js',
   './preview.js',
+  './character-actions.js',
+  './region-scenes.js',
+  './save-inspect.js',
+  './language-v91.js',
   './manifest.webmanifest',
   './pkg/paradise_wasm.js',
   './pkg/paradise_wasm_bg.wasm',
@@ -29,6 +34,8 @@ const ASSETS = [
   './icons/apple-touch-icon.png',
   './MODIFIER.md',
   './V9-ADAPTER.md',
+  './V9.1-REPORT.md',
+  './V10-CAPACITY.md',
   './analysis/Paramix-Studio.md',
   './analysis/ParaLab.md',
   './THIRD_PARTY_NOTICES.md',

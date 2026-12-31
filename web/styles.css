@@ -433,10 +433,18 @@ dialog.small-modal { width: min(92vw, 430px); }
 .save-empty { padding: 22px; border-radius: 15px; border: 1px dashed var(--line); color: var(--muted); font-size: 12px; text-align: center; }
 
 .settings-body { display: flex; flex-direction: column; gap: 16px; }
-#settingsDialog { height: min(90dvh, 900px); }
+#settingsDialog { height: min(90dvh, 900px); max-height: min(90dvh, 900px, calc(var(--app-vvheight, 100dvh) - 10px)); }
+dialog.modal { max-height: min(90dvh, 900px, calc(var(--app-vvheight, 100dvh) - 10px)); }
+#settingsDialog .modal-body { scroll-padding-bottom: 150px; scroll-padding-top: 12px; }
 #settingsDialog .modal-body { flex: 1 1 auto; min-height: 0; }
-.settings-tabs { flex: 0 0 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; padding: 2px 0; }
-.settings-tab { min-width: 0; min-height: 40px; padding: 7px 4px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; line-height: 1.25; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.settings-tabs {
+  flex: 0 0 auto; display: flex; gap: 8px; padding: 2px 2px 6px;
+  min-height: 56px; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.settings-tabs::-webkit-scrollbar { display: none; }
+.settings-tab { flex: 0 0 auto; min-width: 78px; min-height: 42px; padding: 8px 14px; border-radius: 999px; scroll-snap-align: start; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: var(--muted); font: inherit; font-size: 11px; font-weight: 700; line-height: 1.25; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .settings-tab:hover { color: var(--ink); background: rgba(255,255,255,.09); }
 .settings-tab.selected { color: #081219; background: linear-gradient(135deg, var(--cyan), #d9f6fc); border-color: transparent; box-shadow: 0 5px 14px rgba(56, 176, 214, .2); }
 .settings-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
@@ -446,7 +454,7 @@ dialog.small-modal { width: min(92vw, 430px); }
 .settings-panel > .settings-section { margin: 0; }
 .settings-subsection { margin-top: 16px; padding-top: 15px; border-top: 1px solid var(--line); }
 .settings-subsection > h3 { margin: 0 0 10px; font-size: 13px; }
-.modifier-apply-dock { flex: 0 0 auto; position: sticky; bottom: -1px; z-index: 3; display: flex; flex-direction: column; gap: 4px; padding: 12px 13px; border-radius: 16px; border: 1px solid rgba(117, 240, 186, .2); background: linear-gradient(160deg, rgba(10, 32, 45, .98), rgba(4, 15, 24, .99)); box-shadow: 0 -12px 26px rgba(2, 8, 13, .35); }
+.modifier-apply-dock { flex: 0 0 auto; position: sticky; bottom: -1px; z-index: 3; display: flex; flex-direction: column; gap: 4px; padding: 12px 13px calc(12px + env(safe-area-inset-bottom)); border-radius: 16px; border: 1px solid rgba(117, 240, 186, .2); background: linear-gradient(160deg, rgba(10, 32, 45, .98), rgba(4, 15, 24, .99)); box-shadow: 0 -12px 26px rgba(2, 8, 13, .35); }
 .modifier-apply-dock .modifier-dirty-hint { margin: 0 0 6px; }
 .modifier-apply-dock .modifier-apply-actions { margin-top: 0; }
 .modifier-apply-dock > .setting-help { margin-top: 4px; }
@@ -1163,3 +1171,18 @@ dialog.small-modal { width: min(92vw, 430px); }
 #habitatChoices button { padding:9px 3px; font-size:13px; min-height:44px }
 #habitatChoices button:only-child { grid-column:1/-1 }
 #habitatChoices [aria-pressed=true] { color:#102533; background:var(--accent) }
+
+
+/* Long-press image preview: canvases stay square and pixel-sharp at every
+   size. The dialog itself is the only scroll container. */
+.modifier-preview-card canvas, #modActionStage, #imagePreviewCanvas { image-rendering: pixelated; }
+.modifier-preview-card canvas, #modActionStage, .modifier-sign-card canvas, .modifier-scene-select canvas { cursor: zoom-in; }
+.image-preview-modal { max-height: min(92dvh, 900px, calc(var(--app-vvheight, 100dvh) - 10px)); }
+.image-preview-stage { display: grid; place-items: center; padding: 4px; border-radius: 18px; border: 1px solid rgba(165, 232, 248, .14); background: repeating-conic-gradient(rgba(255,255,255,.06) 0 25%, rgba(4, 12, 22, .3) 0 50%) 50% / 24px 24px; }
+#imagePreviewCanvas { display: block; width: 100%; max-width: 512px; height: auto; aspect-ratio: 1; image-rendering: pixelated; border-radius: 12px; }
+.settings-tab { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 640px) {
+  .modifier-apply-dock { padding-left: calc(13px + env(safe-area-inset-left)); padding-right: calc(13px + env(safe-area-inset-right)); }
+  #imagePreviewCanvas { max-width: 100%; }
+  .settings-tabs { min-height: 58px; padding-bottom: 8px; }
+}
