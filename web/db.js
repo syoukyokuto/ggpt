@@ -2,7 +2,7 @@
 // the device: the stores are local to this origin.
 
 const DB_NAME = 'ggpt-web';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise = null;
 
 function openDb() {
@@ -21,6 +21,11 @@ function openDb() {
       if (!db.objectStoreNames.contains('saves')) {
         const saves = db.createObjectStore('saves', { keyPath: 'id' });
         saves.createIndex('byRom', 'romId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('history')) {
+        const history = db.createObjectStore('history', { keyPath: 'id' });
+        history.createIndex('byRom', 'romId', { unique: false });
+        history.createIndex('bySlot', 'slotId', { unique: false });
       }
     };
     req.onerror = () => reject(req.error || new Error('无法打开本地数据库'));
@@ -67,11 +72,14 @@ export async function listRoms() {
 
 export async function deleteRom(id) {
   const db = await openDb();
-  const tx = db.transaction(['roms', 'saves'], 'readwrite');
+  const tx = db.transaction(['roms', 'saves', 'history'], 'readwrite');
   tx.objectStore('roms').delete(id);
   const index = tx.objectStore('saves').index('byRom');
   const saves = await request(index.getAll(IDBKeyRange.only(id)));
   for (const save of saves) tx.objectStore('saves').delete(save.id);
+  const historyIndex = tx.objectStore('history').index('byRom');
+  const history = await request(historyIndex.getAll(IDBKeyRange.only(id)));
+  for (const entry of history) tx.objectStore('history').delete(entry.id);
   await transactionDone(tx);
 }
 
@@ -101,6 +109,51 @@ export async function deleteSave(id) {
   const db = await openDb();
   const tx = db.transaction('saves', 'readwrite');
   tx.objectStore('saves').delete(id);
+  await transactionDone(tx);
+}
+
+export async function putHistory(record) {
+  const db = await openDb();
+  const tx = db.transaction('history', 'readwrite');
+  tx.objectStore('history').put(record);
+  await transactionDone(tx);
+}
+
+export async function getHistory(id) {
+  if (!id) return null;
+  const db = await openDb();
+  const tx = db.transaction('history', 'readonly');
+  return request(tx.objectStore('history').get(id));
+}
+
+export async function listHistory(romId, slotId = null) {
+  if (!romId) return [];
+  const db = await openDb();
+  const tx = db.transaction('history', 'readonly');
+  const store = tx.objectStore('history');
+  const rows = slotId
+    ? await request(store.index('bySlot').getAll(IDBKeyRange.only(slotId)))
+    : await request(store.index('byRom').getAll(IDBKeyRange.only(romId)));
+  return rows
+    .filter((entry) => entry.romId === romId && (slotId === null || entry.slotId === slotId))
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+export async function deleteHistory(id) {
+  if (!id) return;
+  const db = await openDb();
+  const tx = db.transaction('history', 'readwrite');
+  tx.objectStore('history').delete(id);
+  await transactionDone(tx);
+}
+
+export async function deleteHistoryForSlot(slotId) {
+  if (!slotId) return;
+  const db = await openDb();
+  const tx = db.transaction('history', 'readwrite');
+  const store = tx.objectStore('history');
+  const rows = await request(store.index('bySlot').getAll(IDBKeyRange.only(slotId)));
+  for (const entry of rows) store.delete(entry.id);
   await transactionDone(tx);
 }
 

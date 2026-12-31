@@ -4,7 +4,12 @@ import { menuFrame, menuTap } from './menu-touch.js';
 import {
   deleteRom, deleteSave, getRom, getSave, listSaves, putRom, putSave,
   renameSave, requestPersistence, storageEstimate,
+  deleteHistory, deleteHistoryForSlot, listHistory, putHistory,
 } from './db.js';
+import {
+  inspectH717Save, parseH717Save, diffH717Saves, copySaveBuffer,
+  findSettingsPageInSave, settingsPageLabel,
+} from './save-inspect.js';
 import { AudioEngine } from './audio.js';
 import {
   COLOR_NAMES, colorEntries, renderTama, renderThumbnail,
@@ -54,6 +59,8 @@ for (const id of [
   'btnSignTreeKid', 'btnSignTreeYoung', 'btnSignTreeAdult', 'btnSignTreeSync', 'btnSignTreeOnly',
   'btnSignTreeClear', 'btnSignTreeNextGen', 'btnSignTreeRestore',
   'btnBackupOpenSaves', 'btnBackupCreate', 'btnBackupExport', 'modBackupHelp',
+  'saveSafetyBox', 'saveSafetyStatus', 'saveIntegritySummary', 'saveIntegrityList',
+  'saveRestorePoints', 'saveHistoryList', 'saveRestorePointCount', 'btnSaveSafetyRefresh',
   'modHunger', 'modHappy', 'modCleanliness', 'modFuel', 'modMistakes',
   'modMeals', 'modHappyCount', 'modSick', 'modVitamin', 'modClearPoop',
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp',
@@ -159,6 +166,11 @@ const state = {
   modifierActionBackground: 'transparent',
   modifierActionBackgroundCanvas: null,
   modifierActionBackgroundKey: '',
+  saveHistoryEntries: [],
+  saveSafetySeq: 0,
+  saveSafetyBusy: false,
+  saveIntegrityChecks: [],
+  saveIntegrityStale: true,
   modifierSeq: 0,
   modifierPending: new Map(),
   saveSeq: 0,
@@ -396,6 +408,7 @@ async function createSaveRecord(romId, name, data, savedAt = null, extras = {}) 
     updatedAt: now,
     guestSeconds: extras.guestSeconds ?? null,
     landscape: extras.landscape === true,
+    purpose: extras.purpose || null,
   };
   await putSave(record);
   state.saves.push(record);
@@ -489,6 +502,16 @@ function renderSaveList() {
       badge.textContent = '当前';
       title.appendChild(badge);
     }
+    const purpose = save.purpose || (
+      save.name && save.name.startsWith('恢复点') ? 'restore-point'
+        : save.name && save.name.startsWith('修改前备份') ? 'pre-change' : null
+    );
+    if (purpose === 'restore-point' || purpose === 'pre-change') {
+      const badge = document.createElement('span');
+      badge.className = 'badge save-purpose-badge';
+      badge.textContent = purpose === 'restore-point' ? '恢复点' : '自动备份';
+      title.appendChild(badge);
+    }
     const meta = document.createElement('div');
     meta.className = 'save-item-meta';
     const bits = [];
@@ -515,6 +538,687 @@ function renderSaveList() {
     item.append(info, actions);
     dom.saveList.appendChild(item);
   }
+}
+
+const SAVE_HISTORY_KIND_NAMES = {
+  action: '快捷修改', advanced: '高级修改', growth: '成长目标',
+  undo: '撤销', restore: '恢复点恢复',
+};
+
+function saveBuffersEqual(left, right) {
+  if (!left || !right) return false;
+  const a = left instanceof Uint8Array ? left : new Uint8Array(left);
+  const b = right instanceof Uint8Array ? right : new Uint8Array(right);
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function saveSafetyPanelVisible() {
+  const panel = dom.settingsDialog?.querySelector('[data-settings-panel="backup"]');
+  return !!panel && !panel.hidden && !!dom.settingsDialog?.open;
+}
+
+function maybeRefreshSaveSafetyCenter() {
+  if (!saveSafetyPanelVisible()) return;
+  if (state.modifierBusy || state.saveSafetyBusy) return;
+  void refreshSaveSafetyCenter();
+}
+
+function latestUndoableHistoryEntry() {
+  if (!state.romMeta || !state.activeSlotId) return null;
+  return state.saveHistoryEntries.find((entry) => (
+    entry.romId === state.romMeta.id && entry.slotId === state.activeSlotId &&
+    entry.undoable !== false && !entry.undone && entry.beforeData && entry.afterData
+  )) || null;
+}
+
+function saveIntegrityCheck(checks, key, label, status, detail) {
+  checks.push({ key, label, status, detail });
+}
+
+function buildSaveIntegrityChecks(parsed, info) {
+  const checks = [];
+  const meta = state.romMeta;
+  saveIntegrityCheck(
+    checks, 'container', 'H717SAV1 容器', 'ok',
+    `外层 CRC32 通过 · ${parsed.regCount} 个寄存器 · ${parsed.pageCount} 个 Flash 页 · ${formatBytes(parsed.bytes.byteLength)}`,
+  );
+  const identityOk = !meta || meta.flashIdentity == null || parsed.identity === (meta.flashIdentity >>> 0);
+  saveIntegrityCheck(
+    checks, 'identity', '当前 ROM Flash 校验', identityOk ? 'ok' : 'fail',
+    identityOk ? `0x${parsed.identity.toString(16).padStart(8, '0')}` : '存档 Flash 校验与当前 ROM 不一致。',
+  );
+  const family = info?.family || null;
+  const settings = findSettingsPageInSave(parsed, family);
+  if (settings) {
+    saveIntegrityCheck(
+      checks, 'settings', '设置页 CRC16', 'ok',
+      `${settingsPageLabel(settings.pageIndex)}（页 0x${settings.pageIndex.toString(16).toUpperCase()}）校验与补码通过。`,
+    );
+  } else {
+    const candidatePages = family === 'neon'
+      ? [0xD86, 0xD87, 0xD88, 0xD89, 0xD8A]
+      : family ? [0xEFE, 0xEFF] : [0xEFE, 0xEFF, 0xD86, 0xD87, 0xD88, 0xD89, 0xD8A];
+    const present = candidatePages.filter((pageIndex) => parsed.pageByIndex.has(pageIndex));
+    if (present.length) {
+      saveIntegrityCheck(
+        checks, 'settings', '设置页 CRC16', 'fail',
+        `存档包含设置页（${present.map((pageIndex) => settingsPageLabel(pageIndex)).join('、')}），但校验失败；游戏可能忽略这份设置。`,
+      );
+    } else {
+      saveIntegrityCheck(
+        checks, 'settings', '设置页 CRC16', 'warn',
+        '存档没有包含设置页；游戏会使用 ROM 的原始设置，本工具无法从该快照读取修改器字段。',
+      );
+    }
+  }
+  const pet = info?.pet;
+  if (pet) {
+    if (!pet.alive) {
+      saveIntegrityCheck(checks, 'pet', '宠物字段', 'warn', '当前存档没有存活宠物（可能是蛋或空档），不按异常处理。');
+    } else {
+      const issues = [];
+      if (Array.isArray(info.characters) && info.characters.length &&
+          !info.characters.some((character) => character.id === pet.characterId)) {
+        issues.push(`角色 #${pet.characterId} 不在当前 ROM 的角色目录中`);
+      }
+      if (!Number.isInteger(pet.age) || pet.age < 0 || pet.age > 999) issues.push(`年龄 ${pet.age} 超出 0–999`);
+      if (pet.stage < 2 || pet.stage > 5) issues.push(`阶段 ${pet.stage} 超出 2–5`);
+      if (pet.hunger > 6) issues.push(`饱食度 ${pet.hunger} 超出 0–6`);
+      if (pet.happiness > 20) issues.push(`幸福度 ${pet.happiness} 超出 0–20`);
+      if (pet.cleanliness > 3) issues.push(`清洁度 ${pet.cleanliness} 超出 0–3`);
+      if (pet.fuel > 60) issues.push(`燃料 ${pet.fuel} 超出 0–60`);
+      if (pet.level > 10) issues.push(`等级 ${pet.level} 超出 0–10`);
+      saveIntegrityCheck(
+        checks, 'pet', '宠物字段', issues.length ? 'fail' : 'ok',
+        issues.length
+          ? issues.join('；')
+          : `存活 #${pet.characterId}（${pet.characterName || '角色'}） · 阶段 ${pet.stage} · 年龄 ${pet.age} · 饱食 ${pet.hunger}/6 · 幸福 ${pet.happiness}/20 · 清洁 ${pet.cleanliness}/3。`,
+      );
+    }
+  } else {
+    saveIntegrityCheck(checks, 'pet', '宠物字段', 'unknown', '修改器结构信息尚未读取，无法检查宠物字段。');
+  }
+  if (info?.features?.v9 && info.regionInit) {
+    const regionInit = info.regionInit;
+    const details = Array.isArray(regionInit.issues) ? [...regionInit.issues] : [];
+    let status = 'ok';
+    if (!regionInit.supported || !regionInit.switchable || regionInit.status === 'unknown') status = 'fail';
+    else if (regionInit.status === 'needs-repair') status = 'fail';
+    else if (regionInit.status === 'pristine') status = 'warn';
+    if (regionInit.bankValuesValid === false) status = 'fail';
+    if (regionInit.nativeGroupDataPending || regionInit.dnaNormalizationPending) {
+      if (status === 'ok') status = 'warn';
+      details.push('旧区域DNA初始化标记待处理；游戏在下次 DNA 多数判定或区域交换时会按原生规则整理旧编号。');
+    }
+    if (!details.length) {
+      details.push(`区域结构 ${regionInit.status} · 当前区域 #${(regionInit.currentRegion ?? 0) + 1} · 五个新区域进度已通过检查。`);
+    }
+    saveIntegrityCheck(checks, 'regions', 'V9 区域初始化与进度', status, details.join('；'));
+  } else if (info) {
+    saveIntegrityCheck(checks, 'regions', 'V9 区域初始化与进度', 'unknown', '当前 ROM 或存档不是已验证的 V9 区域结构。');
+  } else {
+    saveIntegrityCheck(checks, 'regions', 'V9 区域初始化与进度', 'unknown', '修改器结构信息尚未读取。');
+  }
+  if (info?.book?.supported && Array.isArray(info.book.entries)) {
+    const entries = info.book.entries;
+    const uniquePrimary = new Set(entries.map((entry) => entry.bit)).size;
+    const uniqueViewed = new Set(entries.map((entry) => entry.viewed)).size;
+    const unlocked = entries.filter((entry) => entry.unlocked).length;
+    const viewed = entries.filter((entry) => entry.viewedUnlocked).length;
+    const viewedWithoutUnlocked = entries.filter((entry) => entry.viewedUnlocked && !entry.unlocked).length;
+    const issues = [];
+    if (uniquePrimary !== entries.length) issues.push('已获得主位存在重复或缺失');
+    if (uniqueViewed !== entries.length) issues.push('已查看位存在重复或缺失');
+    if (info.features?.v9 && entries.length !== 90) issues.push(`V9 应有 90 个 Tama File 条目，实际 ${entries.length} 个`);
+    if (viewedWithoutUnlocked) issues.push(`${viewedWithoutUnlocked} 个条目已查看但未获得`);
+    const status = issues.some((text) => text.includes('重复') || text.includes('应有'))
+      ? 'fail' : issues.length ? 'warn' : 'ok';
+    saveIntegrityCheck(
+      checks, 'book', 'Tama File 图鉴位', status,
+      issues.length
+        ? issues.join('；')
+        : `${entries.length} 个条目 · 主位与查看位各 ${uniquePrimary}/${uniqueViewed} 个唯一位置 · 已获得 ${unlocked} · 已查看 ${viewed}。`,
+    );
+  } else if (info) {
+    saveIntegrityCheck(checks, 'book', 'Tama File 图鉴位', 'unknown', '当前版本没有可识别的 Tama File 布局。');
+  } else {
+    saveIntegrityCheck(checks, 'book', 'Tama File 图鉴位', 'unknown', '修改器结构信息尚未读取。');
+  }
+  if (info?.features?.v9) {
+    const sign = info.sign;
+    const bodySign = v9SignFromBodyId(info.pet?.characterId);
+    let status = 'ok';
+    let detail = '星座血统与当前身体一致。';
+    if (!Number.isInteger(sign) || sign < 0 || sign > 12) {
+      status = 'fail';
+      detail = `保存的星座血统 ${sign} 超出 0–12。`;
+    } else if (bodySign && sign !== bodySign) {
+      status = 'warn';
+      detail = `当前身体状态对应星座 ${bodySign}，但保存的星座血统是 ${sign}；游戏运行时或培育下一代时可能按身体重新同步。`;
+    } else if (sign) {
+      detail = `保存的星座血统 ${sign}，当前身体 ${bodySign ? `也是星座 ${bodySign}` : '为普通形态'}。`;
+    } else {
+      detail = '当前身体与保存的星座血统都没有星座标记。';
+    }
+    saveIntegrityCheck(checks, 'sign', '星座血统 / 身体一致性', status, detail);
+  } else if (info) {
+    saveIntegrityCheck(checks, 'sign', '星座血统 / 身体一致性', 'unknown', '当前 ROM 未通过 V9 星座结构验证。');
+  } else {
+    saveIntegrityCheck(checks, 'sign', '星座血统 / 身体一致性', 'unknown', '修改器结构信息尚未读取。');
+  }
+  if (info?.features) {
+    const features = info.features;
+    let status = 'ok';
+    let detail = features.v9
+      ? '当前 ROM 通过 V9 扩展结构检测；H717SAV1 本身不带版本号，按当前 ROM 的结构验证结果解释。'
+      : features.mod === 'v8'
+        ? '当前 ROM 按 V8 结构解释；不会自动迁移 V9 字段。'
+        : features.mod === 'v7'
+          ? '当前 ROM 按 V7 结构解释；不会自动迁移后续版本的字段。'
+          : '当前 ROM 使用原版/通用结构；不会自动迁移其他版本字段。';
+    if (!features.v9 && settings) {
+      const page = settings.page;
+      if (page[0xFC1] === 0xB7) {
+        status = 'warn';
+        detail += ' 但存档含有 V9 区域扩展标记（0xB7）。';
+      }
+    }
+    saveIntegrityCheck(checks, 'compatibility', '版本 / 结构兼容性', status, detail);
+  } else {
+    saveIntegrityCheck(checks, 'compatibility', '版本 / 结构兼容性', 'unknown', '修改器结构信息尚未读取；无法确认 ROM 代际。');
+  }
+  return checks;
+}
+
+async function refreshSaveSafetyCenter({ saveFirst = false } = {}) {
+  const seq = ++state.saveSafetySeq;
+  if (!state.romMeta) {
+    state.saveHistoryEntries = [];
+    renderSaveSafetyCenter();
+    return;
+  }
+  if (saveFirst && state.ready && state.worker && !state.modifierBusy && !state.saveSafetyBusy) {
+    try {
+      await enqueueSave();
+    } catch (error) {
+      console.warn('Safety-center pre-save failed:', error);
+    }
+  }
+  if (seq !== state.saveSafetySeq) return;
+  let history = [];
+  try {
+    history = state.activeSlotId
+      ? await listHistory(state.romMeta.id, state.activeSlotId)
+      : [];
+  } catch (error) {
+    history = [];
+    console.error('Save history load failed:', error);
+  }
+  if (seq !== state.saveSafetySeq) return;
+  state.saveHistoryEntries = history;
+  renderSaveSafetyCenter();
+}
+
+function renderSaveIntegrity(checks, parsed, parseError, slot) {
+  dom.saveIntegrityList.replaceChildren();
+  let failureCount = 0;
+  let warningCount = 0;
+  for (const check of checks) {
+    if (check.status === 'fail') failureCount++;
+    else if (check.status === 'warn') warningCount++;
+    const item = document.createElement('div');
+    item.className = `save-check ${check.status}`;
+    const dot = document.createElement('span');
+    dot.className = 'save-check-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const body = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = check.label;
+    const detail = document.createElement('small');
+    detail.textContent = check.detail;
+    body.append(title, detail);
+    item.append(dot, body);
+    dom.saveIntegrityList.append(item);
+  }
+  if (!checks.length) {
+    const empty = document.createElement('p');
+    empty.className = 'setting-help';
+    empty.textContent = '没有可检查的存档快照。';
+    dom.saveIntegrityList.append(empty);
+  }
+  dom.saveIntegritySummary.replaceChildren();
+  const badges = document.createElement('div');
+  badges.className = 'save-integrity-badges';
+  const addBadge = (text, kind) => {
+    const badge = document.createElement('span');
+    badge.className = `save-check-badge ${kind}`;
+    badge.textContent = text;
+    badges.append(badge);
+  };
+  if (parseError) {
+    addBadge('容器校验失败', 'fail');
+  } else if (failureCount) {
+    addBadge(`${failureCount} 项异常`, 'fail');
+    if (warningCount) addBadge(`${warningCount} 项提示`, 'warn');
+  } else if (warningCount) {
+    addBadge(`${warningCount} 项提示`, 'warn');
+  } else if (checks.length) {
+    addBadge('完整性检查通过', 'ok');
+  }
+  if (!parseError) {
+    const note = document.createElement('span');
+    note.className = 'save-integrity-note';
+    note.textContent = checks.length
+      ? '语义检查使用最近一次修改器读取的当前存档结构。'
+      : '';
+    badges.append(note);
+  }
+  dom.saveIntegritySummary.append(badges);
+  const details = dom.saveIntegrityList.closest('details');
+  if (details && (failureCount || warningCount)) details.open = true;
+  if (failureCount === 0 && warningCount === 0 && checks.length && !parseError) {
+    dom.saveSafetyStatus.textContent += ' · 结构检查通过。';
+  }
+  if (details && parseError) details.open = true;
+}
+
+function renderSaveRestorePoints() {
+  if (!dom.saveRestorePoints) return;
+  dom.saveRestorePoints.replaceChildren();
+  const points = state.saves
+    .filter((save) => save.romId === state.romMeta?.id && save.data && (
+      save.purpose === 'restore-point' || (!save.purpose && save.name?.startsWith('恢复点'))
+    ))
+    .sort((a, b) => (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0));
+  dom.saveRestorePointCount.textContent = points.length ? `${points.length} 个` : '';
+  if (!points.length) {
+    const empty = document.createElement('p');
+    empty.className = 'setting-help save-safety-empty';
+    empty.textContent = '还没有手动恢复点。点击上方“创建恢复点”会保存当前完整状态。';
+    dom.saveRestorePoints.append(empty);
+    return;
+  }
+  for (const point of points) {
+    const card = document.createElement('article');
+    card.className = 'save-restore-card';
+    const info = document.createElement('div');
+    info.className = 'save-restore-info';
+    const title = document.createElement('strong');
+    title.textContent = point.name;
+    if (point.id === state.activeSlotId) {
+      const badge = document.createElement('span');
+      badge.className = 'badge';
+      badge.textContent = '当前存档';
+      title.append(badge);
+    }
+    const meta = document.createElement('small');
+    const bits = [`创建于 ${formatDate(point.createdAt || point.updatedAt)}`, formatBytes(point.data.byteLength)];
+    if (Number.isFinite(point.guestSeconds)) bits.push(`游戏时钟 ${formatDuration(point.guestSeconds)}`);
+    meta.textContent = bits.join(' · ');
+    info.append(title, meta);
+    const actions = document.createElement('div');
+    actions.className = 'save-restore-actions';
+    const disabled = point.id === state.activeSlotId || state.saveSafetyBusy || state.modifierBusy || !state.ready;
+    actions.append(
+      makeButton('恢复为当前存档', 'primary', () => { void restoreSavePointToActive(point.id); }, disabled),
+      makeButton('重命名', 'secondary', () => openRenameDialog(point)),
+    );
+    card.append(info, actions);
+    dom.saveRestorePoints.append(card);
+  }
+}
+
+function appendSaveHistoryDiff(details, entry) {
+  const body = document.createElement('div');
+  body.className = 'save-history-diff-body';
+  let diff;
+  try {
+    diff = diffH717Saves(entry.beforeData, entry.afterData);
+  } catch (error) {
+    const failed = document.createElement('p');
+    failed.className = 'setting-help';
+    failed.textContent = `无法比较这两份快照：${error?.message || error}`;
+    body.append(failed);
+    details.append(body);
+    return;
+  }
+  const summary = document.createElement('p');
+  summary.className = 'setting-help';
+  summary.textContent = diff.same
+    ? '两份快照的容器内容完全相同。'
+    : `字节级差异：${diff.totalChangedBytes} 个字节不同（不含未改动的页）。`;
+  body.append(summary);
+  const list = document.createElement('ul');
+  list.className = 'save-history-diff-list';
+  const headerNames = { flashIdentity: 'Flash 校验', seconds: 'RTC 秒数', bytes: '总字节数' };
+  for (const change of diff.headerChanges) {
+    const item = document.createElement('li');
+    item.textContent = `${headerNames[change.field] || change.field}：${change.before} → ${change.after}`;
+    list.append(item);
+  }
+  for (const page of diff.pageChanges) {
+    const item = document.createElement('li');
+    const action = page.status === 'added' ? '新增页' : page.status === 'removed' ? '移除页' : '修改';
+    item.textContent = `${page.label}（0x${page.pageIndex.toString(16).toUpperCase()}）· ${action} · ${page.changedBytes} 个字节不同`;
+    list.append(item);
+  }
+  if (diff.registerChanges.length) {
+    const item = document.createElement('li');
+    item.textContent = `寄存器：${diff.registerChanges.length} 项变化`;
+    list.append(item);
+  }
+  if (!list.children.length) {
+    const item = document.createElement('li');
+    item.textContent = '容器头部、寄存器与页数据均无字节变化。';
+    list.append(item);
+  }
+  body.append(list);
+  details.append(body);
+}
+
+function renderSaveHistory() {
+  if (!dom.saveHistoryList) return;
+  dom.saveHistoryList.replaceChildren();
+  const entries = state.saveHistoryEntries;
+  if (!entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'setting-help save-safety-empty';
+    empty.textContent = '还没有修改历史。通过修改器写入、成长目标应用或撤销/恢复后，会在这里留下记录。';
+    dom.saveHistoryList.append(empty);
+    return;
+  }
+  const latestUndoable = latestUndoableHistoryEntry();
+  for (const entry of entries) {
+    const card = document.createElement('article');
+    card.className = `save-history-card${entry.undone ? ' undone' : ''}`;
+    const head = document.createElement('div');
+    head.className = 'save-history-head';
+    const title = document.createElement('div');
+    title.className = 'save-history-title';
+    const kind = document.createElement('span');
+    kind.className = `save-history-kind ${entry.kind || 'action'}`;
+    kind.textContent = SAVE_HISTORY_KIND_NAMES[entry.kind] || entry.kind || '修改';
+    const label = document.createElement('strong');
+    label.textContent = entry.label || '未命名修改';
+    title.append(kind, label);
+    const time = document.createElement('span');
+    time.className = 'save-history-time';
+    time.textContent = formatDate(entry.timestamp);
+    head.append(title, time);
+    card.append(head);
+
+    const labels = Array.isArray(entry.labels)
+      ? entry.labels.filter((text) => text && text !== entry.label)
+      : [];
+    if (labels.length) {
+      const list = document.createElement('ul');
+      list.className = 'save-history-labels';
+      for (const text of labels) {
+        const item = document.createElement('li');
+        item.textContent = text;
+        list.append(item);
+      }
+      card.append(list);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'save-history-meta';
+    const metaParts = [];
+    if (entry.backupName) metaParts.push(`修改前备份：${entry.backupName}`);
+    if (entry.undone) metaParts.push('已撤销');
+    if (entry.kind === 'undo') metaParts.push('撤销记录不可再次撤销');
+    if (entry.undoOf) metaParts.push(`撤销条目 ${entry.undoOf}`);
+    if (metaParts.length) {
+      const text = document.createElement('span');
+      text.textContent = metaParts.join(' · ');
+      meta.append(text);
+    }
+    const details = document.createElement('details');
+    details.className = 'save-history-diff';
+    const summary = document.createElement('summary');
+    summary.textContent = '查看字节差异';
+    details.append(summary);
+    details.addEventListener('toggle', () => {
+      if (!details.open || details.dataset.loaded) return;
+      details.dataset.loaded = '1';
+      appendSaveHistoryDiff(details, entry);
+    });
+    const actions = document.createElement('div');
+    actions.className = 'save-history-actions';
+    actions.append(details);
+    if (latestUndoable && latestUndoable.id === entry.id) {
+      const undo = makeButton(
+        state.saveSafetyBusy ? '正在处理…' : '撤销这次修改',
+        'secondary',
+        () => { void undoModifierHistory(entry.id); },
+        state.saveSafetyBusy || state.modifierBusy || !state.ready,
+      );
+      undo.classList.add('save-history-undo');
+      actions.append(undo);
+    }
+    card.append(meta, actions);
+    dom.saveHistoryList.append(card);
+  }
+}
+
+function renderSaveSafetyCenter() {
+  if (!dom.saveSafetyBox) return;
+  const slot = activeSlot();
+  const info = state.modifierInfo;
+  let parsed = null;
+  let parseError = null;
+  if (slot?.data) {
+    try {
+      parsed = parseH717Save(slot.data);
+    } catch (error) {
+      parseError = error;
+    }
+  }
+  let checks = [];
+  if (parseError) {
+    checks = [{
+      key: 'container', label: 'H717SAV1 容器', status: 'fail',
+      detail: `外层结构或 CRC32 校验失败：${parseError.message || parseError}`,
+    }];
+  } else if (parsed) {
+    checks = buildSaveIntegrityChecks(parsed, info);
+  }
+  state.saveIntegrityChecks = checks;
+
+  if (!state.romMeta) {
+    dom.saveSafetyStatus.textContent = '尚未载入 ROM；没有可检查的当前存档。';
+  } else if (!slot) {
+    dom.saveSafetyStatus.textContent = '没有当前存档。';
+  } else if (!slot.data) {
+    dom.saveSafetyStatus.textContent = `当前存档“${slot.name}”还没有二进制快照；请先保存一次，再重新检查。`;
+  } else if (parseError) {
+    dom.saveSafetyStatus.textContent = `当前存档“${slot.name}”的 H717SAV1 容器校验失败：${parseError.message || parseError}`;
+  } else {
+    dom.saveSafetyStatus.textContent =
+      `当前存档：${slot.name} · 快照时间 ${formatDate(slot.savedAt || slot.updatedAt)} · ${formatBytes(slot.data.byteLength)} · ${parsed.pageCount} 个 Flash 页 / ${parsed.regCount} 个寄存器。`;
+  }
+  renderSaveIntegrity(checks, parsed, parseError, slot);
+  renderSaveRestorePoints();
+  renderSaveHistory();
+  if (dom.btnSaveSafetyRefresh) {
+    dom.btnSaveSafetyRefresh.disabled = state.saveSafetyBusy || state.modifierBusy || !state.ready;
+  }
+}
+
+async function applyActiveSlotSnapshot(snapshot) {
+  const slot = activeSlot();
+  if (!slot) throw new Error('没有当前存档');
+  const previous = snapshotSaveSlot(slot);
+  slot.data = copySaveBuffer(snapshot.data);
+  slot.savedAt = Number.isFinite(snapshot.savedAt) ? snapshot.savedAt : Date.now();
+  slot.guestSeconds = Number.isFinite(snapshot.guestSeconds) ? snapshot.guestSeconds : null;
+  slot.updatedAt = Date.now();
+  await putSave(slot);
+  try {
+    await loadIntoWorker(slot);
+  } catch (error) {
+    if (previous) {
+      slot.data = copySaveBuffer(previous.data);
+      slot.savedAt = Number.isFinite(previous.savedAt) ? previous.savedAt : Date.now();
+      slot.guestSeconds = Number.isFinite(previous.guestSeconds) ? previous.guestSeconds : null;
+      slot.updatedAt = Date.now();
+      try {
+        await putSave(slot);
+        await loadIntoWorker(slot);
+      } catch (rollbackError) {
+        console.error('Rollback after failed snapshot restore also failed:', rollbackError);
+      }
+    }
+    throw error;
+  }
+  return { slot, before: previous };
+}
+
+async function undoModifierHistory(historyId) {
+  if (!state.ready || !state.romMeta || state.saveSafetyBusy || state.modifierBusy) return;
+  if (state.modifierAdvancedDirty) {
+    showToast('请先应用或放弃当前表单修改，再撤销历史', 3400);
+    return;
+  }
+  const entries = await listHistory(state.romMeta.id, state.activeSlotId).catch(() => []);
+  state.saveHistoryEntries = entries;
+  const latest = latestUndoableHistoryEntry();
+  if (!latest || latest.id !== historyId) {
+    renderSaveSafetyCenter();
+    showToast('只能撤销当前存档最近一次尚未撤销的修改', 3600);
+    return;
+  }
+  const entry = latest;
+  const beforeData = entry.beforeData;
+  if (!beforeData) {
+    showToast('这条历史缺少修改前快照，无法撤销', 3400);
+    return;
+  }
+  const currentSlot = activeSlot();
+  const changedSince = !currentSlot?.data || !entry.afterData
+    ? true : !saveBuffersEqual(currentSlot.data, entry.afterData);
+  const ok = await askConfirm(
+    '撤销最近一次修改',
+    `将把当前存档恢复到“${entry.label}”之前的完整状态。\n\n当前状态会先自动保存并创建“修改前备份”；恢复后游戏会重新载入。`
+      + (changedSince ? '\n\n注意：这条修改之后游戏又自动保存过（或已有其他变化）；本次撤销会把这些后续进度也一并回退。' : '')
+      + '\n\n撤销会写入一条不可再次撤销的历史记录；可以继续撤销更早的记录。恢复旧快照后，游戏可能按离线经过时间推进。',
+    '撤销',
+  );
+  if (!ok) return;
+  state.saveSafetyBusy = true;
+  renderSaveSafetyCenter();
+  let successLabel = null;
+  try {
+    await enqueueSave();
+    const before = snapshotSaveSlot();
+    const backup = await createModifierBackup();
+    const result = await applyActiveSlotSnapshot({
+      data: entry.beforeData,
+      savedAt: entry.beforeSavedAt,
+      guestSeconds: entry.beforeGuestSeconds,
+    });
+    const after = snapshotSaveSlot(result.slot);
+    let undoRecord = null;
+    try {
+      undoRecord = await recordSaveHistory({
+        before: before?.data, after: after?.data, kind: 'undo',
+        label: `撤销：${entry.label}`,
+        labels: [`恢复到“${entry.label}”之前的完整状态`],
+        backup, slotId: before.id,
+        beforeSavedAt: before.savedAt, beforeGuestSeconds: before.guestSeconds,
+        afterSavedAt: after.savedAt, afterGuestSeconds: after.guestSeconds,
+        undoable: false, undoOf: entry.id,
+      });
+    } catch (error) {
+      console.error('Undo history record failed:', error);
+    }
+    try {
+      entry.undone = true;
+      entry.undoneAt = Date.now();
+      entry.undoneBy = undoRecord?.id || null;
+      await putHistory(entry);
+    } catch (error) {
+      console.error('Marking history undone failed:', error);
+    }
+    if (dom.settingsDialog?.open) await refreshModifierInfo();
+    successLabel = entry.label;
+    showToast(`已撤销：${entry.label}${undoRecord ? '' : '（历史记录写入失败）'}`, 4200);
+  } catch (error) {
+    console.error('Undo failed:', error);
+    showToast(`撤销失败：${error?.message || error}`, 5000);
+  } finally {
+    state.saveSafetyBusy = false;
+    await refreshSaveSafetyCenter();
+  }
+}
+
+async function restoreSavePointToActive(slotId) {
+  if (!state.ready || !state.romMeta || state.saveSafetyBusy || state.modifierBusy) return;
+  if (state.modifierAdvancedDirty) {
+    showToast('请先应用或放弃当前表单修改，再恢复恢复点', 3400);
+    return;
+  }
+  const point = state.saves.find((entry) => entry.id === slotId && entry.romId === state.romMeta.id);
+  if (!point || !point.data) {
+    showToast('找不到这个恢复点的数据', 3400);
+    return;
+  }
+  if (point.id === state.activeSlotId) {
+    showToast('这个恢复点就是当前存档', 3000);
+    return;
+  }
+  try {
+    parseH717Save(point.data);
+  } catch (error) {
+    showToast(`恢复点快照无法使用：${error?.message || error}`, 4200);
+    return;
+  }
+  const ok = await askConfirm(
+    '用恢复点覆盖当前存档',
+    `将用恢复点“${point.name}”（${formatDate(point.createdAt || point.updatedAt)}）的完整快照替换当前存档的数据。\n\n当前存档会先自动保存并创建“修改前备份”；恢复点本身保持不变；恢复后游戏会重新载入。恢复旧快照后，游戏可能按离线经过时间推进。`,
+    '恢复',
+  );
+  if (!ok) return;
+  state.saveSafetyBusy = true;
+  renderSaveSafetyCenter();
+  let success = false;
+  try {
+    await enqueueSave();
+    const before = snapshotSaveSlot();
+    const backup = await createModifierBackup();
+    const result = await applyActiveSlotSnapshot({
+      data: point.data,
+      savedAt: point.savedAt,
+      guestSeconds: point.guestSeconds,
+    });
+    const after = snapshotSaveSlot(result.slot);
+    let restoreRecord = null;
+    try {
+      restoreRecord = await recordSaveHistory({
+        before: before?.data, after: after?.data, kind: 'restore',
+        label: `恢复恢复点：${point.name}`,
+        labels: [`用“${point.name}”的完整快照替换当前存档`],
+        backup, slotId: before.id,
+        beforeSavedAt: before.savedAt, beforeGuestSeconds: before.guestSeconds,
+        afterSavedAt: after.savedAt, afterGuestSeconds: after.guestSeconds,
+        undoable: true,
+      });
+    } catch (error) {
+      console.error('Restore history record failed:', error);
+    }
+    if (dom.settingsDialog?.open) await refreshModifierInfo();
+    success = true;
+    showToast(`已恢复：${point.name}${restoreRecord ? '' : '（历史记录写入失败）'}`, 4600);
+  } catch (error) {
+    console.error('Restore point failed:', error);
+    showToast(`恢复失败：${error?.message || error}`, 5200);
+  } finally {
+    state.saveSafetyBusy = false;
+    await refreshSaveSafetyCenter();
+  }
+  return success;
 }
 
 function renderDiagnostics() {
@@ -604,6 +1308,7 @@ function selectSettingsTab(name, persist = true) {
     void renderModifierSignTree(state.modifierInfo, state.modifierBusy);
     maybeAutoRequestModifierGrowthPlan();
   }
+  if (name === 'backup') void refreshSaveSafetyCenter({ saveFirst: true });
 }
 
 function setupSettingsTabs() {
@@ -715,6 +1420,10 @@ function teardownWorker() {
   state.modifierSceneError = null;
   state.modifierSceneAtlasSeq++;
   resetModifierActionState();
+  state.saveHistoryEntries = [];
+  state.saveSafetySeq++;
+  state.saveSafetyBusy = false;
+  state.saveIntegrityChecks = [];
   setLocalArtProvider(null);
   audio.setNote(0);
   releaseAllInputs();
@@ -1014,6 +1723,7 @@ async function switchSlot(target, { closeDialog = false } = {}) {
   try {
     await loadIntoWorker(target);
     if (closeDialog && dom.savesDialog.open) dom.savesDialog.close();
+    maybeRefreshSaveSafetyCenter();
     showToast(`已读取：${target.name}`);
   } catch (error) {
     renderAll();
@@ -1238,6 +1948,7 @@ async function removeSlot(slot) {
     await state.saveChain;
     const wasActive = slot.id === state.activeSlotId;
     await deleteSave(slot.id);
+    await deleteHistoryForSlot(slot.id);
     state.saves = state.saves.filter((s) => s.id !== slot.id);
     if (wasActive) {
       let next = [...state.saves].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
@@ -1942,6 +2653,7 @@ async function applyModifierGrowthTarget() {
   dom.modifierStatus.textContent = '正在写入成长条件并重新载入…';
   try {
     await enqueueSave();
+    const beforeHistory = snapshotSaveSlot();
     const backup = await createModifierBackup();
     const nextInfo = await requestWorkerModifier({
       type: 'modifier-growth-apply', targetId: plan.targetId, options,
@@ -1952,11 +2664,22 @@ async function applyModifierGrowthTarget() {
     resetModifierGrowthPlanState();
     if (nextInfo && nextInfo.applied) {
       await enqueueSave();
+      let historyError = null;
+      try {
+        await finalizeSaveHistory({
+          before: beforeHistory, backup, kind: 'growth',
+          label: `成长目标：${targetLabel}`,
+          labels: (plan.best.edits || []).map((entry) => entry.text),
+        });
+      } catch (error) {
+        historyError = error;
+        console.error('Save history write failed:', error);
+      }
       state.stats = null;
       state.measuredSpeed = null;
       clearCanvas();
       showWakeHint();
-      showToast(`已应用成长条件：${targetLabel}。备份：${backup.name}`, 5600);
+      showToast(`已应用成长条件：${targetLabel}。备份：${backup.name}${historyError ? '；历史记录写入失败' : ''}`, 5600);
     } else {
       showToast('条件已经满足，未写入新的存档', 3600);
     }
@@ -3252,6 +3975,7 @@ function renderModifierAdvancedInfo(info, busy) {
   void renderModifierColorSwatches(info);
   void renderModifierAppearancePreview();
   maybeRefreshModifierActionPreview();
+  maybeRefreshSaveSafetyCenter();
   dom.btnModAdvancedApply.disabled = busy;
   syncModifierDraftUI();
 }
@@ -3391,17 +4115,86 @@ function selectedModifierItem() {
   return info.items.find((item) => item.slot === slot) || null;
 }
 
-async function createModifierBackup() {
+async function createModifierBackup(purpose = 'pre-change') {
   const current = activeSlot();
   if (!current || !current.data) throw new Error('当前存档没有可备份的内容');
-  const name = uniqueSaveName(`修改前备份 ${formatDate(Date.now())}`);
+  const manual = purpose === 'restore-point';
+  const name = uniqueSaveName(`${manual ? '恢复点' : '修改前备份'} ${formatDate(Date.now())}`);
   const copy = await createSaveRecord(
     current.romId, name, current.data.slice(0), current.savedAt || Date.now(),
-    { guestSeconds: current.guestSeconds },
+    { guestSeconds: current.guestSeconds, purpose: manual ? 'restore-point' : 'pre-change' },
   );
   renderSaveList();
   renderCurrentCard();
   return copy;
+}
+
+function snapshotSaveSlot(slot = activeSlot()) {
+  if (!slot || !slot.data) return null;
+  return {
+    id: slot.id,
+    name: slot.name,
+    data: copySaveBuffer(slot.data),
+    savedAt: slot.savedAt || null,
+    guestSeconds: Number.isFinite(slot.guestSeconds) ? slot.guestSeconds : null,
+  };
+}
+
+async function recordSaveHistory({
+  before, after, kind, label, labels, backup, slotId,
+  beforeSavedAt = null, beforeGuestSeconds = null,
+  afterSavedAt = null, afterGuestSeconds = null,
+  undoable = true, undoOf = null,
+}) {
+  if (!state.romMeta || !before || !after) return null;
+  const slot = state.saves.find((entry) => entry.id === slotId) || activeSlot();
+  const record = {
+    id: makeId('history'),
+    romId: state.romMeta.id,
+    slotId: slotId || slot?.id || state.activeSlotId,
+    slotName: slot?.name || '',
+    timestamp: Date.now(),
+    kind,
+    label: String(label || ''),
+    labels: Array.isArray(labels) ? labels.filter(Boolean).slice(0, 40) : [],
+    beforeData: copySaveBuffer(before),
+    afterData: copySaveBuffer(after),
+    beforeSavedAt,
+    beforeGuestSeconds,
+    afterSavedAt,
+    afterGuestSeconds,
+    backupSaveId: backup?.id || null,
+    backupName: backup?.name || null,
+    undoable: undoable !== false,
+    undoOf,
+    undone: false,
+    schema: 1,
+  };
+  await putHistory(record);
+  try {
+    const entries = await listHistory(record.romId, record.slotId);
+    for (const old of entries.slice(30)) await deleteHistory(old.id);
+  } catch (error) {
+    console.error('History retention cleanup failed:', error);
+  }
+  maybeRefreshSaveSafetyCenter();
+  return record;
+}
+
+async function finalizeSaveHistory({ before, backup, kind, label, labels, undoable = true, undoOf = null }) {
+  if (!before?.data) return null;
+  const after = snapshotSaveSlot();
+  if (!after?.data) return null;
+  return await recordSaveHistory({
+    before: before.data,
+    after: after.data,
+    kind, label, labels, backup, slotId: before.id,
+    beforeSavedAt: before.savedAt,
+    beforeGuestSeconds: before.guestSeconds,
+    afterSavedAt: after.savedAt,
+    afterGuestSeconds: after.guestSeconds,
+    undoable, undoOf,
+  });
 }
 
 async function createManualModifierBackup() {
@@ -3411,10 +4204,11 @@ async function createManualModifierBackup() {
   }
   try {
     await enqueueSave();
-    const copy = await createModifierBackup();
-    showToast(`已创建备份：${copy.name}`, 3200);
+    const copy = await createModifierBackup('restore-point');
+    showToast(`已创建恢复点：${copy.name}`, 3200);
+    maybeRefreshSaveSafetyCenter();
   } catch (error) {
-    showToast(`创建备份失败：${error && error.message ? error.message : error}`, 3800);
+    showToast(`创建恢复点失败：${error && error.message ? error.message : error}`, 3800);
   }
 }
 
@@ -3438,17 +4232,28 @@ async function applyModifierAction(action, params, confirmationText) {
     : '正在写入存档并重新载入…';
   try {
     await enqueueSave();
+    const beforeHistory = snapshotSaveSlot();
     const backup = await createModifierBackup();
     const info = await requestWorkerModifier({ type: 'modifier-apply', action, ...params });
     state.modifierInfo = info;
     state.modifierBusy = false;
     if (info && info.applied) {
       await enqueueSave();
+      let historyError = null;
+      try {
+        await finalizeSaveHistory({
+          before: beforeHistory, backup, kind: 'action',
+          label: info.applied, labels: [info.applied],
+        });
+      } catch (error) {
+        historyError = error;
+        console.error('Save history write failed:', error);
+      }
       state.stats = null;
       state.measuredSpeed = null;
       clearCanvas();
       showWakeHint();
-      showToast(`已应用：${info.applied}。备份：${backup.name}`, 5200);
+      showToast(`已应用：${info.applied}。备份：${backup.name}${historyError ? '；历史记录写入失败' : ''}`, 5200);
     } else {
       showToast('没有变化；当前值已经相同', 3600);
     }
@@ -3825,6 +4630,7 @@ async function applyModifierAdvanced() {
     : '正在写入高级存档字段并重新载入…';
   try {
     await enqueueSave();
+    const beforeHistory = snapshotSaveSlot();
     const backup = await createModifierBackup();
     const info = await requestWorkerModifier({
       type: 'modifier-apply-advanced', changes, appearance,
@@ -3834,11 +4640,26 @@ async function applyModifierAdvanced() {
     state.modifierAdvancedDirty = false;
     if (info && info.applied) {
       await enqueueSave();
+      let historyError = null;
+      try {
+        const historyLabel = labels.length === 1
+          ? labels[0]
+          : labels.length
+            ? `${labels[0]} 等 ${labels.length} 项`
+            : (info.applied || '高级存档修改');
+        await finalizeSaveHistory({
+          before: beforeHistory, backup, kind: 'advanced',
+          label: historyLabel, labels,
+        });
+      } catch (error) {
+        historyError = error;
+        console.error('Save history write failed:', error);
+      }
       state.stats = null;
       state.measuredSpeed = null;
       clearCanvas();
       showWakeHint();
-      showToast(`已应用：${info.applied}。备份：${backup.name}`, 5200);
+      showToast(`已应用：${info.applied}。备份：${backup.name}${historyError ? '；历史记录写入失败' : ''}`, 5200);
     } else {
       showToast('没有变化；当前值已经相同', 3600);
     }
@@ -3922,6 +4743,23 @@ async function importSaveFile(file) {
   const buffer = base64ToBuffer(payload.save);
   validateSaveBuffer(buffer);
   const name = uniqueSaveName(typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 32) : '导入的存档');
+  const inspection = inspectH717Save(buffer, {
+    family: state.modifierInfo?.family || null,
+    features: state.modifierInfo?.features || null,
+    safe: true,
+  });
+  const warningText = inspection.warnings?.length
+    ? `\n\n检测提示：\n${inspection.warnings.map((text) => `• ${text}`).join('\n')}`
+    : '';
+  const ok = await askConfirm(
+    '导入存档兼容性确认',
+    `将把“${name}”作为一个新的独立存档导入；不会删除或覆盖现有存档，也不会自动迁移旧版本进度。`
+      + '\n\nV7、V8、V9 等版本可能共用相同的 Flash 校验，请确认这份存档来自与当前 ROM 兼容的版本。'
+      + warningText
+      + '\n\n导入后当前存档保持不变，可在存档管理中读取新存档。',
+    '导入为新存档',
+  );
+  if (!ok) return;
   const record = await createSaveRecord(state.romMeta.id, name, buffer, Number(payload.savedAt) || Date.now(), {
     guestSeconds: Number.isFinite(payload.guestSeconds) ? payload.guestSeconds : null,
   });
@@ -3933,14 +4771,11 @@ async function importSaveFile(file) {
 }
 
 function validateSaveBuffer(buffer) {
-  if (!buffer || buffer.byteLength < 32 || buffer.byteLength > 1024 * 1024) throw new Error('存档数据大小异常');
-  const bytes = new Uint8Array(buffer);
-  if (new TextDecoder().decode(bytes.subarray(0, 8)) !== 'H717SAV1') throw new Error('不是有效的 H717 存档');
-  const view = new DataView(buffer);
-  if (view.getUint32(24, true) !== bytes.byteLength) throw new Error('存档长度字段与文件不符');
-  if (state.romMeta && state.romMeta.flashIdentity != null && view.getUint32(8, true) !== state.romMeta.flashIdentity) {
+  const parsed = parseH717Save(buffer);
+  if (state.romMeta && state.romMeta.flashIdentity != null && parsed.identity !== (state.romMeta.flashIdentity >>> 0)) {
     throw new Error('存档的 Flash 校验与当前 ROM 不匹配');
   }
+  return parsed;
 }
 
 // ---------------------------------------------------------------------------
@@ -4698,6 +5533,7 @@ function bindDialogs() {
       slot.updatedAt = Date.now();
       try { await putSave(slot); } catch (_) { /* kept in memory */ }
       renderAll();
+      maybeRefreshSaveSafetyCenter();
       showToast('存档已重命名');
     }
     if (resolve) resolve(true);
@@ -4799,6 +5635,7 @@ function bindAppEvents() {
   });
   dom.btnBackupCreate.addEventListener('click', () => { void createManualModifierBackup(); });
   dom.btnBackupExport.addEventListener('click', () => { void exportSlot(activeSlot()); });
+  dom.btnSaveSafetyRefresh.addEventListener('click', () => { void refreshSaveSafetyCenter({ saveFirst: true }); });
   dom.btnModRegionInit.addEventListener('click', () => { void requestModifierRegionRepair(); });
   dom.modSignTreeSign.addEventListener('change', () => {
     const value = Number(dom.modSignTreeSign.value);
