@@ -481,6 +481,12 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
       ? (next[petLayout.level] & 0xF0) | level
       : level * 17;
   }
+  if (changes.sign !== undefined) {
+    if (family !== 'gen3' || !config?.features?.v9) {
+      throw new Error('当前 ROM 未检测到 V9 星座血统结构，禁止写入 q+0xFC4');
+    }
+    next[0xFC4] = editorNumber(changes.sign, 12);
+  }
   if (changes.age !== undefined) w16(next, at + 0xC, editorNumber(changes.age, MAX_AGE));
   if (changes.restoreCare) restoreCare(next, family);
   if (changes.hunger !== undefined) {

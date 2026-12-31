@@ -279,6 +279,7 @@ function modifierInfo(includeCatalog = true) {
   const characters = getCharacterCatalog(context.edition, image);
   const characterById = new Map(characters.map((entry) => [entry.id, entry]));
   const features = detectModFeatures(image, characters, context.family);
+  const sign = features.v9 ? context.settings.page[0xFC4] : null;
   const pet = context.analysis.pet;
   const advanced = analyzeAdvancedSettings(context.settings.page, context.family);
   const book = buildBookRoster(characters, context.family, context.settings.page, features);
@@ -306,6 +307,7 @@ function modifierInfo(includeCatalog = true) {
     planets: advanced.planets,
     book,
     features,
+    sign,
     appearance,
     sixField: context.family === 'gen3' && context.settings.page[0xF0F] === 0x5A,
     rtcSeconds: machine.rtc(),
@@ -481,6 +483,12 @@ function applyAdvanced(changes = {}, appearance = null) {
   for (const [key, value] of Object.entries(changes || {})) {
     if (value !== undefined) normalized[key] = value;
   }
+  if (normalized.sign !== undefined) {
+    if (!features.v9) throw new Error('当前 ROM 未检测到 V9 星座血统结构，禁止修改星座血统');
+    if (!Number.isInteger(normalized.sign) || normalized.sign < 0 || normalized.sign > 12) {
+      throw new Error('星座血统必须是 0–12 的整数');
+    }
+  }
   if (Array.isArray(normalized.book) && normalized.book.length) {
     const roster = buildBookRoster(characters, context.family, context.settings.page, features);
     if (!roster.supported) throw new Error('当前版本的图鉴结构暂不支持修改');
@@ -511,7 +519,7 @@ function applyAdvanced(changes = {}, appearance = null) {
     }
   }
   if (Object.keys(normalized).length) {
-    page = patchAdvancedSettingsPage(page, context.family, normalized);
+    page = patchAdvancedSettingsPage(page, context.family, normalized, { features });
   }
 
   if (appearance) {

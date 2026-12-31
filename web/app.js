@@ -41,6 +41,7 @@ for (const id of [
   'modPreviewBefore', 'modPreviewAfter', 'modPreviewBeforeLabel', 'modPreviewAfterLabel',
   'modPreviewStatus', 'modColorSwatches',
   'modChar', 'modEyes', 'modColor', 'modAge',
+  'modSignBox', 'modSign', 'modSignHelp', 'modSignNext', 'btnModSignSync',
   'modHunger', 'modHappy', 'modCleanliness', 'modFuel', 'modMistakes',
   'modMeals', 'modHappyCount', 'modSick', 'modVitamin', 'modClearPoop',
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp', 'modPlanetBox',
@@ -54,6 +55,10 @@ for (const id of [
   'busyOverlay', 'busyText', 'toast',
 ]) dom[id] = $(id);
 dom.keyRow = dom.romKey ? dom.romKey.closest('.form-row') : null;
+
+const V9_SIGNS = ['白羊 / Aries', '金牛 / Taurus', '双子 / Gemini', '巨蟹 / Cancer',
+  '狮子 / Leo', '处女 / Virgo', '天秤 / Libra', '天蝎 / Scorpio',
+  '射手 / Sagittarius', '摩羯 / Capricorn', '水瓶 / Aquarius', '双鱼 / Pisces'];
 
 const state = {
   settings: { ...DEFAULT_SETTINGS },
@@ -1188,6 +1193,44 @@ function modifierCharacterLabel(character) {
   return `${character.name} · #${character.id} · ${character.fieldName || '—'}`;
 }
 
+function v9SignName(sign) {
+  return V9_SIGNS[Number(sign) - 1] || `未知血统 ${sign}`;
+}
+
+function v9SignFromBodyId(id) {
+  if (id >= 2200 && id <= 2211) return id - 2199;
+  if (id >= 3200 && id <= 3211) return id - 3199;
+  if (id >= 4200 && id <= 4211) return id - 4199;
+  return 0;
+}
+
+function updateV9SignHint() {
+  const info = state.modifierInfo;
+  if (!info || !dom.modSignNext) return;
+  if (!info.features?.v9) {
+    dom.modSignNext.textContent = '当前 ROM 未检测到 V9 星座血统结构。';
+    return;
+  }
+  const sign = Number(dom.modSign.value);
+  const body = parseModifierCharacterValue(dom.modChar.value);
+  const stage = body?.stage ?? info.pet?.stage;
+  if (!sign) {
+    dom.modSignNext.textContent = '无星座血统：下一阶段按原版当前区域、最近饮食与照顾条件决定。';
+    return;
+  }
+  if (stage === 5) {
+    dom.modSignNext.textContent = `${v9SignName(sign)} 血统：当前已是成体（#${4200 + sign - 1}），没有下一阶段。`;
+    return;
+  }
+  const base = stage === 2 ? 2200 : stage === 3 ? 3200 : stage === 4 ? 4200 : null;
+  if (base) {
+    const nextId = base + sign - 1;
+    dom.modSignNext.textContent = `${v9SignName(sign)} 血统优先生长：下一阶段为 ${modifierCharacterName(info, nextId)}（阶段 ${stage + 1}）。`;
+  } else {
+    dom.modSignNext.textContent = `${v9SignName(sign)} 血统：当前阶段 ${stage ?? '未知'}，下一阶段将由 V9 星座路线决定。`;
+  }
+}
+
 function fillModifierCharacterSelect(select, characters, currentId, currentStage) {
   select.replaceChildren();
   const groups = new Map();
@@ -1423,6 +1466,7 @@ function markModifierAdvancedDirty() {
 function handleModifierAdvancedEdit(event) {
   if (event.target === dom.modChar) refreshModifierEyeSelect();
   if (event.target === dom.modField) applyModifierFieldMapping();
+  if (event.target === dom.modChar || event.target === dom.modSign) updateV9SignHint();
   markModifierAdvancedDirty();
   if (event.target === dom.modChar || event.target === dom.modEyes || event.target === dom.modColor) {
     void renderModifierAppearancePreview();
@@ -1455,6 +1499,11 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modAppearanceHelp.textContent = '没有可用的外观数据。';
     dom.modCellsHelp.textContent = '没有可用的生态区域数据。';
     dom.modBookHelp.textContent = '没有可用的图鉴数据。';
+    dom.modSignBox.hidden = true;
+    dom.modSign.replaceChildren();
+    dom.modSign.disabled = true;
+    dom.modSignNext.textContent = '没有可用的星座血统数据。';
+    dom.btnModSignSync.disabled = true;
     dom.modMissionsHelp.textContent = '没有可用的任务数据。';
     dom.btnModCareFill.disabled = true;
     dom.btnModBookAll.disabled = true;
@@ -1486,6 +1535,26 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modAppearanceHelp.textContent = '当前是原版外观重建代码。应用外观修改时会把 ParaLab 的 54 字节重建补丁写入当前存档的模拟器 Flash 覆盖层（不会写入原始 ROM 文件），并先创建备份。';
   } else {
     dom.modAppearanceHelp.textContent = '检测到未知的外观重建代码；为避免损坏 ROM 外观，外观修改不可用。';
+  }
+
+  const v9 = !!info.features?.v9;
+  dom.modSignBox.hidden = !v9;
+  dom.modSign.disabled = busy || !v9;
+  dom.btnModSignSync.disabled = busy || !v9;
+  if (v9) {
+    if (!dom.modSign.options.length) {
+      dom.modSign.append(new Option('无星座血统', '0'));
+      V9_SIGNS.forEach((name, index) => dom.modSign.append(new Option(`${index + 1}. ${name}`, String(index + 1))));
+    }
+    const currentSign = Number.isInteger(info.sign) ? info.sign : 0;
+    if (![...dom.modSign.options].some((option) => option.value === String(currentSign))) {
+      dom.modSign.append(new Option(`未知血统（${info.sign}）`, String(currentSign)));
+    }
+    dom.modSign.value = String(currentSign);
+    updateV9SignHint();
+  } else {
+    dom.modSign.replaceChildren();
+    dom.modSignNext.textContent = '当前 ROM 未检测到 V9 星座血统结构。';
   }
 
   const careDisabled = busy || !pet.alive;
@@ -2032,6 +2101,16 @@ function readModifierAdvancedForm() {
 
   const level = modifierIntegerFromInput(dom.modLevel, 0, 10, '等级');
   if (level !== pet.level) { changes.level = level; labels.push(`等级 ${pet.level} → ${level}`); }
+
+  if (info.features?.v9 && info.sign !== null && info.sign !== undefined) {
+    const sign = Number(dom.modSign.value);
+    if (!Number.isInteger(sign)) throw new Error('请选择有效的星座血统');
+    if (sign !== info.sign) {
+      if (sign < 0 || sign > 12) throw new Error('星座血统必须是 0–12');
+      changes.sign = sign;
+      labels.push(sign ? `星座血统 → ${v9SignName(sign)}` : '清除星座血统（无）');
+    }
+  }
 
   if (info.cells && Array.isArray(info.cells.counts)) {
     let changed = false;
@@ -3156,6 +3235,17 @@ function bindAppEvents() {
   dom.btnModBookUnviewedAll.addEventListener('click', () => {
     for (const input of dom.modBook.querySelectorAll('input[data-book-viewed-bit]')) input.checked = false;
     markModifierAdvancedDirty();
+  });
+  dom.btnModSignSync.addEventListener('click', () => {
+    const info = state.modifierInfo;
+    if (!info?.features?.v9) return;
+    const body = parseModifierCharacterValue(dom.modChar.value);
+    if (!body) return;
+    const sign = v9SignFromBodyId(body.id);
+    dom.modSign.value = String(sign);
+    updateV9SignHint();
+    markModifierAdvancedDirty();
+    showToast(sign ? `已将星座血统同步为 ${v9SignName(sign)}` : '当前角色不是 V9 星座形态，血统同步为无', 2800);
   });
   dom.btnModMissionsAll.addEventListener('click', () => {
     for (const input of dom.modMissions.querySelectorAll('input[data-mission-index]')) input.checked = true;

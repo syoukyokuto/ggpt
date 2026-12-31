@@ -115,6 +115,26 @@ if (after.entries.some((entry) => !entry.unlocked)) throw Error('unlock-all did 
 if (new Set(after.entries.map((entry) => entry.bit)).size !== 90) throw Error('unlock-all created duplicate ids');
 if (after.entries.every((entry) => entry.unlocked) !== true) throw Error('unlock-all state mismatch');
 
+// V9 sign gene: only writable when the V9 feature set is proven; writes the
+// single q+0xFC4 byte and leave body/eyes/colour untouched.
+const signBase = new Uint8Array(4096);
+signBase[0x118] = 0x72;
+signBase[0x119] = 0x10;
+signBase[0x11A] = 0x60;
+signBase[0x11B] = 0xEA;
+signBase[0x12D] = 6;
+const signPage = patchAdvancedSettingsPage(signBase, 'gen3', { sign: 11 }, { features: v9.features });
+if (signPage[0xFC4] !== 11) throw Error('V9 sign write failed');
+if (signPage[0x118] !== 0x72 || signPage[0x119] !== 0x10 || signPage[0x11A] !== 0x60 ||
+    signPage[0x11B] !== 0xEA || signPage[0x12D] !== 6) throw Error('sign write changed eye/colour/body genes');
+const cleared = patchAdvancedSettingsPage(signPage, 'gen3', { sign: 0 }, { features: v9.features });
+if (cleared[0xFC4] !== 0) throw Error('V9 sign clear failed');
+let blockedSign = false;
+try {
+  patchAdvancedSettingsPage(signBase, 'gen3', { sign: 5 }, { features: { ...v9.features, v9: false } });
+} catch (_) { blockedSign = true; }
+if (!blockedSign) throw Error('sign write was not blocked without a verified V9 ROM');
+
 // Optional local V7/V8 regression checks when their ROMs are provided.
 if (process.env.V7_ROM) {
   const v7 = open(process.env.V7_ROM);
