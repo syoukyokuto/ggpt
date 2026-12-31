@@ -11,6 +11,7 @@ import {
   buildBookRoster, patchAppearanceSettingsPage, appearancePatchInfo,
   installAppearancePatch, APPEARANCE_PENDING, activeTamaPage,
   PROFILE_FIELD_NAMES, u16, u32,
+  detectModFeatures,
 } from './modifier.js';
 
 const CLOCK = 96_000_000;
@@ -277,9 +278,10 @@ function modifierInfo(includeCatalog = true) {
   const catalog = includeCatalog ? getItemCatalog(context.edition, context.family, image) : [];
   const characters = getCharacterCatalog(context.edition, image);
   const characterById = new Map(characters.map((entry) => [entry.id, entry]));
+  const features = detectModFeatures(image, characters, context.family);
   const pet = context.analysis.pet;
   const advanced = analyzeAdvancedSettings(context.settings.page, context.family);
-  const book = buildBookRoster(characters, context.family, context.settings.page);
+  const book = buildBookRoster(characters, context.family, context.settings.page, features);
   const appearance = appearancePatchInfo(image, context.family);
   const characterName = characterById.get(pet.characterId)?.name || '';
   const eyeName = characterById.get(pet.eyeId)?.name || '';
@@ -303,6 +305,7 @@ function modifierInfo(includeCatalog = true) {
     planet: advanced.planet,
     planets: advanced.planets,
     book,
+    features,
     appearance,
     sixField: context.family === 'gen3' && context.settings.page[0xF0F] === 0x5A,
     rtcSeconds: machine.rtc(),
@@ -452,6 +455,7 @@ function applyAdvanced(changes = {}, appearance = null) {
   const image = readFullFlash();
   const beforePet = context.analysis.pet;
   const characters = getCharacterCatalog(context.edition, image);
+  const features = detectModFeatures(image, characters, context.family);
   const extraPages = new Map();
   let page = context.settings.page;
   let appearanceChanged = false;
@@ -478,7 +482,7 @@ function applyAdvanced(changes = {}, appearance = null) {
     if (value !== undefined) normalized[key] = value;
   }
   if (Array.isArray(normalized.book) && normalized.book.length) {
-    const roster = buildBookRoster(characters, context.family, context.settings.page);
+    const roster = buildBookRoster(characters, context.family, context.settings.page, features);
     if (!roster.supported) throw new Error('当前版本的图鉴结构暂不支持修改');
     const known = new Map(roster.entries.map((entry) => [entry.bit, entry]));
     const list = [];
@@ -496,7 +500,7 @@ function applyAdvanced(changes = {}, appearance = null) {
     normalized.bookViewed = viewed;
   }
   if (Array.isArray(normalized.bookViewed) && normalized.bookViewed.length) {
-    const roster = buildBookRoster(characters, context.family, context.settings.page);
+    const roster = buildBookRoster(characters, context.family, context.settings.page, features);
     if (!roster.supported) throw new Error('当前版本的图鉴结构暂不支持修改');
     const viewedBits = new Set(roster.entries.map((entry) => entry.viewed));
     for (const entry of normalized.bookViewed) {

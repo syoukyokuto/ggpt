@@ -46,6 +46,7 @@ for (const id of [
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp', 'modPlanetBox',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
+  'btnModBookViewedAll', 'btnModBookUnviewedAll',
   'modMissions', 'modMissionsHelp', 'btnModMissionsAll', 'btnModMissionsReset',
   'btnModAdvancedApply', 'btnModAdvancedReset',
   'renameDialog', 'renameInput', 'btnRenameConfirm',
@@ -1458,6 +1459,8 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.btnModCareFill.disabled = true;
     dom.btnModBookAll.disabled = true;
     dom.btnModBookLock.disabled = true;
+    dom.btnModBookViewedAll.disabled = true;
+    dom.btnModBookUnviewedAll.disabled = true;
     dom.btnModMissionsAll.disabled = true;
     dom.btnModMissionsReset.disabled = true;
     dom.btnModAdvancedApply.disabled = true;
@@ -1562,7 +1565,8 @@ function renderModifierAdvancedInfo(info, busy) {
   dom.modBook.replaceChildren();
   if (info.book?.supported && Array.isArray(info.book.entries)) {
     const unlocked = info.book.entries.filter((entry) => entry.unlocked).length;
-    dom.modBookHelp.textContent = `从 ROM 读取 ${info.book.entries.length} 个 Tama File 条目；当前已解锁 ${unlocked} 个。修改会让角色在游戏中进入图鉴。`;
+    const viewed = info.book.entries.filter((entry) => entry.viewedUnlocked).length;
+    dom.modBookHelp.textContent = `从 ROM 读取 ${info.book.entries.length} 个 Tama File 条目；当前已获得 ${unlocked} 个、已查看 ${viewed} 个。已获得与已查看分开保存；解除“已获得”会同时清除对应的“已查看”。`;
     const fragment = document.createDocumentFragment();
     for (const field of info.book.fields || []) {
       const group = document.createElement('div');
@@ -1576,6 +1580,8 @@ function renderModifierAdvancedInfo(info, busy) {
       const grid = document.createElement('div');
       grid.className = 'modifier-book-grid';
       for (const entry of info.book.entries.filter((item) => item.field === field.index)) {
+        const cell = document.createElement('div');
+        cell.className = 'modifier-book-cell';
         const label = document.createElement('label');
         label.className = 'modifier-check modifier-book-entry';
         const input = document.createElement('input');
@@ -1583,15 +1589,31 @@ function renderModifierAdvancedInfo(info, busy) {
         input.dataset.bookBit = String(entry.bit);
         input.checked = !!entry.unlocked;
         input.disabled = busy;
+        input.title = '已获得/已解锁';
         const thumb = document.createElement('canvas');
         thumb.className = 'modifier-book-thumb';
         thumb.width = 32;
         thumb.height = 32;
         const text = document.createElement('span');
         text.textContent = `${entry.name} #${entry.id}`;
+        const viewedLabel = document.createElement('label');
+        viewedLabel.className = 'modifier-check modifier-book-viewed';
+        const viewedInput = document.createElement('input');
+        viewedInput.type = 'checkbox';
+        viewedInput.dataset.bookViewedBit = String(entry.viewed);
+        viewedInput.checked = !!entry.viewedUnlocked;
+        viewedInput.disabled = busy;
+        viewedInput.title = '已查看';
+        const viewedText = document.createElement('span');
+        viewedText.textContent = '已查看';
+        viewedLabel.append(viewedInput, viewedText);
+        input.addEventListener('change', () => {
+          if (!input.checked) viewedInput.checked = false;
+        });
         label.append(input, thumb, text);
+        cell.append(label, viewedLabel);
         renderThumbnail(thumb, entry.id).catch(() => {});
-        grid.append(label);
+        grid.append(cell);
       }
       group.append(heading, grid);
       fragment.append(group);
@@ -1599,10 +1621,14 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modBook.append(fragment);
     dom.btnModBookAll.disabled = busy;
     dom.btnModBookLock.disabled = busy;
+    dom.btnModBookViewedAll.disabled = busy;
+    dom.btnModBookUnviewedAll.disabled = busy;
   } else {
     dom.modBookHelp.textContent = '当前 ROM/版本没有可识别的 Tama File 图鉴布局；图鉴修改已停用。';
     dom.btnModBookAll.disabled = true;
     dom.btnModBookLock.disabled = true;
+    dom.btnModBookViewedAll.disabled = true;
+    dom.btnModBookUnviewedAll.disabled = true;
   }
 
   dom.modMissions.replaceChildren();
@@ -2068,6 +2094,20 @@ function readModifierAdvancedForm() {
       if (unlock.length) parts.push(`解锁 ${unlock.length}`);
       if (lock.length) parts.push(`锁定 ${lock.length}`);
       labels.push(`图鉴：${parts.join('、')}`);
+    }
+    const viewedOn = [];
+    const viewedOff = [];
+    for (const entry of info.book.entries) {
+      const input = dom.modBook.querySelector(`input[data-book-viewed-bit="${entry.viewed}"]`);
+      if (!input || input.checked === entry.viewedUnlocked) continue;
+      (input.checked ? viewedOn : viewedOff).push([entry.viewed, input.checked]);
+    }
+    if (viewedOn.length || viewedOff.length) {
+      changes.bookViewed = [...viewedOn, ...viewedOff];
+      const parts = [];
+      if (viewedOn.length) parts.push(`标记已查看 ${viewedOn.length}`);
+      if (viewedOff.length) parts.push(`清除查看 ${viewedOff.length}`);
+      labels.push(`图鉴查看：${parts.join('、')}`);
     }
   }
 
@@ -3106,6 +3146,15 @@ function bindAppEvents() {
   });
   dom.btnModBookLock.addEventListener('click', () => {
     for (const input of dom.modBook.querySelectorAll('input[data-book-bit]')) input.checked = false;
+    for (const input of dom.modBook.querySelectorAll('input[data-book-viewed-bit]')) input.checked = false;
+    markModifierAdvancedDirty();
+  });
+  dom.btnModBookViewedAll.addEventListener('click', () => {
+    for (const input of dom.modBook.querySelectorAll('input[data-book-viewed-bit]')) input.checked = true;
+    markModifierAdvancedDirty();
+  });
+  dom.btnModBookUnviewedAll.addEventListener('click', () => {
+    for (const input of dom.modBook.querySelectorAll('input[data-book-viewed-bit]')) input.checked = false;
     markModifierAdvancedDirty();
   });
   dom.btnModMissionsAll.addEventListener('click', () => {

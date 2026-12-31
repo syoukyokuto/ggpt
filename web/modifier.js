@@ -617,8 +617,10 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
 }
 
 /** Build the Tama File (book) roster and current bit state for the three
- * standard fields of the loaded ROM.  Names come from the ROM character table. */
-export function buildBookRoster(catalog, family, page) {
+ * native fields of the loaded ROM, plus the independent V8/V9 Zodiac pages.
+ * Names come from the ROM character table.  Registration bits are checked to
+ * be unique; the native field blocks are 32 bits wide. */
+export function buildBookRoster(catalog, family, page, features = null) {
   if (!Array.isArray(catalog) || !catalog.length || family === 'neon') {
     return { supported: false, fields: [], entries: [] };
   }
@@ -626,12 +628,28 @@ export function buildBookRoster(catalog, family, page) {
   if (!profileNames) return { supported: false, fields: [], entries: [] };
   const entries = [];
   const fields = [];
+  let overflow = false;
+  // V9 sign Kid/Young forms are routable characters, not Tama File adult
+  // entries.  They must never consume native-field registration slots.
+  const isSignKidOrYoung = (entry) =>
+    (entry.id >= 2200 && entry.id <= 2211 && entry.stage === 3) ||
+    (entry.id >= 3200 && entry.id <= 3211 && entry.stage === 4);
   profileNames.forEach((title, fieldIndex) => {
-    const group = catalog.filter((entry) => entry.stage >= 3 && entry.fieldName === title);
+    const group = catalog.filter((entry) =>
+      entry.stage >= 3 && entry.fieldName === title && !isSignKidOrYoung(entry));
     const header = family === 'gen3' ? 0x94 + 4 * fieldIndex
       : 0x88 + 4 * fieldIndex;
     const useCharacterNumber = family === 'gen1';
-    fields.push({ index: fieldIndex, title, count: group.length });
+    const tooWide = !useCharacterNumber && group.length > 32;
+    if (tooWide) overflow = true;
+    fields.push({
+      index: fieldIndex,
+      title,
+      count: group.length,
+      kind: 'native',
+      ...(tooWide ? { overflow: true } : {}),
+    });
+    if (tooWide) return;
     group.forEach((character, index) => {
       const bit = header * 8 + (useCharacterNumber ? character.id % 1000 : index);
       entries.push({
@@ -647,6 +665,41 @@ export function buildBookRoster(catalog, family, page) {
       });
     });
   });
+  if (overflow) return { supported: false, fields, entries: [], reason: 'native Tama File group exceeds 32 registration bits' };
+
+  // V8/V9 additionally expose the twelve zodiac adults on independent pages.
+  // Their primary/viewed bits are the former Neon-group words at q+0xF98 and
+  // q+0xFB0.  They are separate from the same adults' native-field bits.
+  if (family === 'gen3' && features?.zodiacBook) {
+    const adults = [];
+    for (let i = 0; i < 12; i++) {
+      const character = catalog.find((entry) => entry.id === 4200 + i && entry.stage === 5);
+      if (!character) {
+        return { supported: false, fields, entries: [], reason: 'Zodiac helper IDs are missing from the character table' };
+      }
+      adults.push(character);
+    }
+    const zodField = profileNames.length;
+    const seenHeader = 0xF98;
+    const viewedHeader = 0xFB0;
+    fields.push({ index: zodField, title: 'Zodiac', count: adults.length, kind: 'zodiac' });
+    adults.forEach((character, index) => {
+      const bit = seenHeader * 8 + index;
+      const viewed = viewedHeader * 8 + index;
+      entries.push({
+        bit,
+        viewed,
+        id: character.id,
+        name: character.name,
+        field: zodField,
+        fieldTitle: 'Zodiac',
+        index,
+        zodiac: true,
+        unlocked: !!(page[bit >> 3] & (1 << (bit & 7))),
+        viewedUnlocked: !!(page[viewed >> 3] & (1 << (viewed & 7))),
+      });
+    });
+  }
   return { supported: true, fields, entries };
 }
 
@@ -984,6 +1037,81 @@ export function scanCharacterCatalog(image, edition) {
     });
   }
   return characters;
+}
+
+// ---------------------------------------------------------------------------
+// ROM mod / V9 feature detection.  V7, V8 and V9 deliberately keep the same
+// H717 flash identity, so the identity word alone cannot select a feature set.
+// These checks use the character table, the Tama File helper and the V9 sign
+// support code/profiles on the user's ROM.
+// ---------------------------------------------------------------------------
+
+const V9_SIGN_CODE_PREFIX = Uint8Array.from(
+  '40f6e832c1f60002b2f8143141f2680cb3eb0c030b2b02d8'.match(/../g),
+  (byte) => parseInt(byte, 16),
+);
+
+function sameBytes(image, offset, expected) {
+  if (!image || offset < 0 || offset + expected.length > image.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (image[offset + i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Inspect the loaded ROM image and return the features that are safe to use.
+ * The caller must combine this with the save family and the character catalog.
+ */
+export function detectModFeatures(image, catalog = [], family = '') {
+  const out = {
+    mod: 'stock',
+    v9: false,
+    signForms: false,
+    signCode: false,
+    signProfiles: false,
+    zodiacBook: false,
+    signAdults: false,
+    areaBanks: null,
+  };
+  if (!image || image.length !== 0x1000000 || family !== 'gen3') return out;
+
+  const byId = new Map((catalog || []).map((entry) => [entry.id, entry]));
+  const has = (id, stage) => byId.get(id)?.stage === stage;
+  out.signAdults = Array.from({ length: 12 }, (_, i) => 4200 + i).every((id) => has(id, 5));
+  const signKids = Array.from({ length: 12 }, (_, i) => 2200 + i).every((id) => has(id, 3));
+  const signYoungs = Array.from({ length: 12 }, (_, i) => 3200 + i).every((id) => has(id, 4));
+  out.signForms = signKids && signYoungs && out.signAdults;
+
+  // V9 puts the sign selector at flash 0x104000 (XIP 0x100F3000) and the
+  // 24 profile blocks at flash 0x105000 (XIP 0x100F4000).
+  out.signCode = sameBytes(image, 0x104000, V9_SIGN_CODE_PREFIX);
+  out.signProfiles = u16(image, 0x105000) === 2200 && u16(image, 0x105002) === 0 &&
+    u16(image, 0x105004) === 3200 && u16(image, 0x10501C) === 4200 &&
+    u16(image, 0x105600) === 2206 && u16(image, 0x105604) === 3206 &&
+    u16(image, 0x10561C) === 4206;
+  out.v9 = out.signForms && out.signCode && out.signProfiles;
+
+  // The BK06 Tama File helper has nine pages in V8/V9.  Entries 66..77 are
+  // the twelve independent Zodiac adults.  The preceding 66 entries are the
+  // Land/Water/Sky helper pages, which are not part of this modifier's three
+  // native fields and are left untouched.
+  const h = 0xB6300;
+  if (sameBytes(image, h, [0x42, 0x4B, 0x30, 0x36])) {
+    const pages = image[h + 0x3E8];
+    let ids = true;
+    for (let i = 0; i < 12; i++) {
+      if (u16(image, h + 0x43C + 2 * (66 + i)) !== 4200 + i) {
+        ids = false;
+        break;
+      }
+    }
+    out.zodiacBook = pages >= 9 && ids;
+  }
+
+  if (out.v9) out.areaBanks = 0xFC8;
+  out.mod = out.v9 ? 'v9' : out.zodiacBook ? 'v8' : out.signAdults ? 'v7' : 'stock';
+  return out;
 }
 
 // ---------------------------------------------------------------------------
