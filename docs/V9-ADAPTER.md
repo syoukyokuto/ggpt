@@ -198,6 +198,16 @@ worker 消息。ROM 切换时清空缓存。
 - 外观原生化已通过双签名、标记写入、存档字段和浏览器预览验证；完整长时间
   的实机画面重建仍需后续真机确认。
 
+### 线上部署
+
+- 代码提交 `e09b4ea` 已由 GitHub Actions “Deploy PWA to GitHub Pages” 成功
+  部署到 <https://syoukyokuto.github.io/ggpt/>。
+- 线上 `sw.js` 为 `ggpt-web-v23`；`growth.js`、`romart.js`、`V9-ADAPTER.md`
+  和 `MODIFIER.md` 均返回 HTTP 200。
+- 在生产地址用本地 V9 ROM 做浏览器冒烟：识别 V9、显示 10 个分类、11 个区域
+  缩略图、本地角色预览；随后完全断网刷新，仍能从 v23 缓存恢复 V9 修改器和
+  预览。全程只请求本部署域名，没有外部素材请求。
+
 ## 12. 回退
 
 - Git 历史保留本次适配的每个提交；部署前基线为 `09c4e9c`。
