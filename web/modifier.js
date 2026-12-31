@@ -104,6 +104,39 @@ export const V9_REGION_NAMES = [
   'Sakura', 'Ocean', 'Star Forest', 'Snow Village', 'Future City',
 ];
 
+/**
+ * V9 settings-page region state.  These are byte offsets into the 4 KiB
+ * settings page.  The native six-field helper uses the same layout; the
+ * constants are grouped here so the modifier can reproduce its data exchange
+ * without touching the ROM.
+ */
+export const V9_REGION_STRUCTURE = Object.freeze({
+  extraIndex: 0xFC0,
+  initMarker: 0xFC1,
+  initValue: 0xB7,
+  sign: 0xFC4,
+  bankBase: 0xFC8,
+  bankSize: 11,
+  bankCount: 5,
+  // Active bytes swapped with each new-area bank by fields.s `swap`.
+  activeExtraBytes: Object.freeze([0x104, 0x105, 0x162, 0x163, 0x1F8, 0x1F9, 0x1FA, 0x1FB]),
+  // Bit 0 of this byte is swapped with bank+8.
+  activeUnlockByte: 0x89,
+  unlockMask: 0x01,
+  // Native six-field data block swapped when q+0xF04 changes group.
+  nativeDataRanges: Object.freeze([[0x104, 6], [0x162, 6], [0x1AA, 72], [0x1F8, 12]]),
+  nativeBuffer: 0xF10,
+  nativeBitByte: 0x89,
+  nativeBufferBitByte: 0xF70,
+  nativeBitMask: 0x07,
+  nativeInitMarker: 0xF0F,
+  nativeInitValue: 0x5A,
+  nativeField: 0x1F3,
+  nativeGroup: 0xF04,
+});
+
+const V9_REGION = V9_REGION_STRUCTURE;
+
 export const MISSION_NAMES = [
   'Feed Meals', 'Feed Snacks', 'Clean Tamas', 'Play Wins', 'Clean Poop', 'Collect Poop',
   'Fast Collections', 'Visit Planets', 'Put to Sleep', 'Wake Tamas', 'Connections', 'Send Gifts',
@@ -370,28 +403,249 @@ function rawCellIds(page, family, config) {
 export function v9CurrentRegion(page) {
   if (!page || page.length < 0x1000) return null;
   const state = page[0xFC0];
-  if (page[0xFC1] === 0xB7 && state >= 1 && state <= 5) return state + 5;
+  if (page[0xFC1] === V9_REGION.initValue) {
+    if (state >= 1 && state <= V9_REGION.bankCount) return state + 5;
+    if (state !== 0) return null;
+  }
   const base = page[0x1F3];
-  if (base > 2) return null;
-  return base + (page[0xF04] === 1 ? 3 : 0);
+  const group = page[0xF04];
+  if (base > 2 || (group !== 0 && group !== 1)) return null;
+  return base + (group === 1 ? 3 : 0);
 }
 
-/** Switch the V9 current region without touching the pet or its DNA cells. */
-export function setV9Region(page, region) {
-  const value = editorNumber(region, 10);
-  if (value >= 6) {
-    page[0xFC0] = value - 5;
-    page[0xFC1] = 0xB7;
-    page[0x1F3] = 0;
-    page[0xF04] = 0;
-  } else {
-    // Keep the V7/V9 extension magic in q+0xFC1.  Only q+0xFC0=0 means the
-    // native regions are active; clearing the magic could make the game's
-    // bank initialiser treat existing area progress as an unknown save.
-    page[0xFC0] = 0;
-    page[0x1F3] = value < 3 ? value : value - 3;
-    page[0xF04] = value >= 3 ? 1 : 0;
+/**
+ * Check whether the V9 extension marker can be trusted or safely created.
+ *
+ * The native helper's `bank_ok` refuses to enable the eleven-region menu when
+ * q+0xFC1 is not 0xB7 while any of the five progress banks is non-zero.  A
+ * fresh V9 save normally has an all-zero bank area, so the marker may be
+ * created safely; a save previously edited by the old modifier can have both
+ * progress and a missing marker.  Both cases can be repaired without erasing
+ * data after strict bounds checks.
+ */
+export function analyzeV9RegionInitialization(page, family = 'gen3', features = null) {
+  if (family !== 'gen3' || !features?.v9) {
+    return {
+      supported: false, status: 'unsupported', initialized: false,
+      canInitialize: false, switchable: false, needsRepair: false,
+      currentRegion: null, issues: ['当前 ROM 未通过 V9 区域结构验证'],
+    };
   }
+  if (!page || page.length !== PAGE) {
+    return {
+      supported: false, status: 'unknown', initialized: false,
+      canInitialize: false, switchable: false, needsRepair: false,
+      currentRegion: null, issues: ['设置页长度异常'],
+    };
+  }
+  const marker = page[V9_REGION.initMarker];
+  const extraIndex = page[V9_REGION.extraIndex];
+  const nativeField = page[V9_REGION.nativeField];
+  const nativeGroup = page[V9_REGION.nativeGroup];
+  const issues = [];
+  let bankHasData = false;
+  for (let index = 0; index < V9_REGION.bankCount; index++) {
+    const bank = V9_REGION.bankBase + index * V9_REGION.bankSize;
+    for (let i = 0; i < V9_REGION.bankSize; i++) {
+      if (page[bank + i] !== 0) bankHasData = true;
+    }
+    if (page[bank + 8] > 1) issues.push(`区域 ${index + 6} 的解锁字节超出 0–1`);
+    if (page[bank + 10] > 3) issues.push(`区域 ${index + 6} 的环境成熟度超出 0–3`);
+  }
+  const bankValuesValid = issues.length === 0;
+  const nativeFieldsValid = nativeField <= 2 && (nativeGroup === 0 || nativeGroup === 1);
+  let status = 'unknown';
+  let initialized = false;
+  let canInitialize = false;
+  let switchable = false;
+  let currentRegion = null;
+  if (marker === 0 && extraIndex === 0) {
+    if (nativeFieldsValid && bankValuesValid) {
+      status = bankHasData ? 'needs-repair' : 'pristine';
+      canInitialize = true;
+      switchable = true;
+      currentRegion = nativeField + (nativeGroup === 1 ? 3 : 0);
+    }
+  } else if (marker === V9_REGION.initValue) {
+    if (extraIndex === 0) {
+      if (nativeFieldsValid) {
+        status = 'initialized';
+        initialized = true;
+        switchable = true;
+        currentRegion = nativeField + (nativeGroup === 1 ? 3 : 0);
+      }
+    } else if (extraIndex <= V9_REGION.bankCount &&
+               nativeField === 0 && nativeGroup === 0) {
+      status = 'initialized';
+      initialized = true;
+      switchable = true;
+      currentRegion = extraIndex + 5;
+    }
+  }
+  if (status === 'needs-repair' && bankHasData) {
+    issues.unshift('区域独立进度已有数据，但 V9 初始化标记缺失；可只补写 0xB7，保留全部进度');
+  }
+  if (status === 'unknown') {
+    issues.push('V9 区域结构无法确认；为避免覆盖未知数据，禁止自动改写');
+  }
+  if (status === 'initialized' && !bankValuesValid) {
+    issues.push('区域进度 bank 存在越界值；可逐项改回有效范围，初始化标记不会被清除');
+  }
+  return {
+    supported: true,
+    status,
+    initialized,
+    canInitialize,
+    switchable,
+    needsRepair: status === 'needs-repair',
+    currentRegion,
+    marker,
+    extraIndex,
+    nativeField,
+    nativeGroup,
+    bankHasData,
+    bankValuesValid,
+    nativeFieldsValid,
+    issues,
+    nativeGroupDataPending: page[V9_REGION.nativeInitMarker] !== V9_REGION.nativeInitValue,
+    dnaNormalizationPending: page[V9_REGION.nativeInitMarker] !== V9_REGION.nativeInitValue &&
+      nativeGroup === 1,
+  };
+}
+
+/**
+ * Create the V9 extension marker without changing the current region,
+ * pet, ecology data or progress.  Unknown/malformed layouts are refused.
+ */
+export function initializeV9RegionState(page, family = 'gen3', features = null) {
+  const before = analyzeV9RegionInitialization(page, family, features);
+  if (!before.supported) throw new Error(before.issues?.[0] || '当前 ROM 不支持 V9 区域初始化');
+  if (before.initialized) return before;
+  if (!before.canInitialize) {
+    throw new Error(`V9 区域初始化被拒绝：${before.issues.join('；') || '结构未通过验证'}`);
+  }
+  page[V9_REGION.initMarker] = V9_REGION.initValue;
+  return analyzeV9RegionInitialization(page, family, features);
+}
+
+/** Swap one extended-area bank with the active native-area bytes. */
+function v9SwapExtraState(page, extraIndex) {
+  if (!Number.isInteger(extraIndex) || extraIndex < 1 || extraIndex > V9_REGION.bankCount) return;
+  const bank = V9_REGION.bankBase + (extraIndex - 1) * V9_REGION.bankSize;
+  for (let i = 0; i < V9_REGION.activeExtraBytes.length; i++) {
+    const offset = V9_REGION.activeExtraBytes[i];
+    const active = page[offset];
+    page[offset] = page[bank + i];
+    page[bank + i] = active;
+  }
+  const unlock = (page[V9_REGION.activeUnlockByte] ^ page[bank + 8]) & V9_REGION.unlockMask;
+  page[V9_REGION.activeUnlockByte] ^= unlock;
+  page[bank + 8] ^= unlock;
+}
+
+/**
+ * The stock six-field initialiser (0x100FEC9A) runs once when the first
+ * native group switch is committed.  It marks the native backup area and
+ * canonicalises legacy group-relative Field DNA IDs when the old group is 1.
+ */
+function v9InitializeNativeGroupData(page) {
+  if (page[V9_REGION.nativeInitMarker] === V9_REGION.nativeInitValue) return false;
+  page[V9_REGION.nativeInitMarker] = V9_REGION.nativeInitValue;
+  if (page[V9_REGION.nativeGroup] === 1) {
+    const count = Math.min(12, page[0x135]);
+    for (let i = 0; i < count; i++) {
+      const id = page[0x136 + i];
+      if (id <= 2) page[0x136 + i] = id + 3;
+    }
+  }
+  page.fill(0, V9_REGION.nativeBuffer, V9_REGION.nativeBuffer + 97);
+  return true;
+}
+
+/** Stock six-field group swap (0x100FEEFE): 96 bytes plus three flag bits. */
+function v9SwapNativeGroupData(page) {
+  let buffer = V9_REGION.nativeBuffer;
+  for (const [start, length] of V9_REGION.nativeDataRanges) {
+    for (let i = 0; i < length; i++) {
+      const active = page[start + i];
+      page[start + i] = page[buffer + i];
+      page[buffer + i] = active;
+    }
+    buffer += length;
+  }
+  const bits = (page[V9_REGION.nativeBitByte] ^ page[V9_REGION.nativeBufferBitByte]) &
+    V9_REGION.nativeBitMask;
+  page[V9_REGION.nativeBitByte] ^= bits;
+  page[V9_REGION.nativeBufferBitByte] ^= bits;
+}
+
+/**
+ * V9 `visit`: a committed arrival increments the visit byte.  Maturity is
+ * advanced only for a healthy stage-2..5 pet that meets the target region's
+ * care condition.  The modifier's direct switch skips this unless explicitly
+ * requested, so selecting a region does not manufacture a visit.
+ */
+export function v9VisitRegion(page, extraIndex) {
+  if (!Number.isInteger(extraIndex) || extraIndex < 1 || extraIndex > V9_REGION.bankCount) return false;
+  const bank = V9_REGION.bankBase + (extraIndex - 1) * V9_REGION.bankSize;
+  if (page[bank + 9] < 255) page[bank + 9]++;
+  if (page[0x124] !== 0) return true;
+  const stage = (page[0x12C] >> 2) & 7;
+  if (stage < 2 || stage > 5) return true;
+  const hunger = page[0x130];
+  const happiness = page[0x131];
+  const dirt = page[0x152];
+  const mature = [
+    happiness >= 10,
+    hunger >= 4,
+    happiness >= 14 && dirt <= 1,
+    dirt === 0,
+    hunger >= 4 && happiness >= 12,
+  ][extraIndex - 1];
+  if (mature && page[bank + 10] < 3) page[bank + 10]++;
+  return true;
+}
+
+/**
+ * Switch the V9 current region using the same exchange sequence as the
+ * native field-confirmation hook: swap out the old extra bank, commit the
+ * native group/field transition, then swap in the target bank.  A direct
+ * modifier switch does not count as a visit unless `countVisit` is set.
+ */
+export function setV9Region(page, region, config = {}) {
+  if (!config?.features?.v9 || (config.family && config.family !== 'gen3')) {
+    throw new Error('当前 ROM 未通过 V9 区域结构验证，禁止切换区域');
+  }
+  assertPage(page);
+  const value = editorNumber(region, 10);
+  let state = analyzeV9RegionInitialization(page, 'gen3', config.features);
+  if (!state.supported || !state.switchable) {
+    throw new Error(`V9 区域结构无法切换：${state.issues.join('；') || '结构未通过验证'}`);
+  }
+  if (!state.initialized) state = initializeV9RegionState(page, 'gen3', config.features);
+  if (!state.initialized || state.currentRegion === null) {
+    throw new Error('V9 区域结构无法切换；当前区域字段不受支持');
+  }
+  if (state.currentRegion === value) return false;
+
+  const oldExtra = page[V9_REGION.extraIndex];
+  const targetExtra = value >= 6 ? value - 5 : 0;
+  const targetGroup = value < 6 && value >= 3 ? 1 : 0;
+  const targetField = value < 6 ? value % 3 : 0;
+
+  v9SwapExtraState(page, oldExtra);
+  if (page[V9_REGION.nativeGroup] !== targetGroup) {
+    v9InitializeNativeGroupData(page);
+    v9SwapNativeGroupData(page);
+    page[V9_REGION.nativeGroup] = targetGroup;
+  }
+  page[V9_REGION.extraIndex] = targetExtra;
+  if (config.countVisit && targetExtra > 0 && targetExtra !== oldExtra) {
+    v9VisitRegion(page, targetExtra);
+  }
+  v9SwapExtraState(page, targetExtra);
+  page[V9_REGION.nativeField] = targetField;
+  return true;
 }
 
 export function analyzeAdvancedSettings(page, family, features = null) {
@@ -440,10 +694,12 @@ export function analyzeAdvancedSettings(page, family, features = null) {
   const fieldOffset = layout.field;
   let field = null;
   let regions = null;
+  let regionInit = null;
   if (family === 'gen3' && features?.v9 && fieldOffset !== null && fieldOffset !== undefined) {
-    const current = v9CurrentRegion(page);
+    regionInit = analyzeV9RegionInitialization(page, family, features);
+    const current = regionInit.currentRegion ?? v9CurrentRegion(page);
     field = {
-      supported: current !== null,
+      supported: regionInit.switchable && current !== null,
       six: false,
       value: current ?? 0,
       name: current !== null ? V9_REGION_NAMES[current] : `Field ${current}`,
@@ -486,6 +742,7 @@ export function analyzeAdvancedSettings(page, family, features = null) {
     planets: family === 'neon' ? page[0x89] & 7 : null,
     field,
     regions,
+    regionInit,
   };
 }
 
@@ -614,9 +871,13 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
     }
   }
   const v9Fields = family === 'gen3' && !!config?.features?.v9;
+  if (changes.regionInit) {
+    if (!v9Fields) throw new Error('当前 ROM 未通过 V9 区域初始化结构验证');
+    initializeV9RegionState(next, family, config.features);
+  }
   if (changes.field !== undefined) {
     if (v9Fields) {
-      setV9Region(next, changes.field);
+      setV9Region(next, changes.field, config);
     } else {
       const names = PROFILE_FIELD_NAMES[family] || [];
       const fieldOffset = layout.field;
@@ -634,6 +895,10 @@ export function patchAdvancedSettingsPage(page, family, changes, config) {
   if (changes.areaProgress !== undefined) {
     if (!v9Fields) throw new Error('当前 ROM 未检测到 V9 新区进度 bank，禁止写入 q+0xFC8–q+0xFFE');
     if (!Array.isArray(changes.areaProgress)) throw new Error('区域进度修改格式错误');
+    // The native menu's bank_ok rejects a save whose five banks have data
+    // while q+0xFC1 is not 0xB7.  Create that marker before writing progress.
+    // This preserves the current region and all existing progress bytes.
+    initializeV9RegionState(next, family, config.features);
     for (const entry of changes.areaProgress) {
       if (!Array.isArray(entry) || entry.length !== 3) throw new Error('区域进度修改格式错误');
       const region = editorNumber(entry[0], 10);

@@ -534,6 +534,9 @@ dialog.small-modal { width: min(92vw, 430px); }
 .modifier-check-grid { margin-top: 12px; max-height: 360px; overflow: auto; padding-right: 4px; }
 .modifier-planets { margin-top: 13px; display: flex; flex-direction: column; gap: 10px; }
 #modAreaProgress { display: grid; gap: 8px; margin-top: 12px; }
+.modifier-region-init { margin: 0 0 12px; padding: 10px 12px; border-radius: 13px; border: 1px solid rgba(109, 226, 255, .2); background: rgba(18, 89, 113, .12); }
+.modifier-region-init .setting-help { margin: 0 0 7px; color: #cceef6; }
+.modifier-region-init button { margin-top: 1px; }
 .modifier-region-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 0 0 12px; }
 .modifier-region-card { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; border-radius: 12px; border: 1px solid rgba(255,255,255,.08); background: rgba(3, 6, 27, .3); color: var(--muted); font: inherit; font-size: 10px; line-height: 1.3; cursor: pointer; touch-action: manipulation; }
 .modifier-region-card:hover { border-color: rgba(109, 226, 255, .45); color: var(--ink); }

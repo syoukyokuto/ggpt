@@ -368,6 +368,7 @@ function modifierInfo(includeCatalog = true) {
     cells: advanced.cells,
     field: advanced.field,
     regions: advanced.regions,
+    regionInit: advanced.regionInit,
     missions: advanced.missions,
     stars: advanced.stars,
     planet: advanced.planet,
@@ -449,6 +450,14 @@ function applyModifier(action, params) {
     nextPage = addMissingItemsPage(context.settings.page, context.family,
       missing.map((entry) => entry.id), 1);
     label = `添加 ${missing.length} 种缺失道具`;
+  } else if (action === 'repair-v9-regions') {
+    const image = readFullFlash();
+    const characters = getCharacterCatalog(context.edition, image);
+    const features = detectModFeatures(image, characters, context.family);
+    if (!features.v9) throw new Error('当前 ROM 未通过 V9 区域初始化结构验证');
+    nextPage = patchAdvancedSettingsPage(context.settings.page, context.family,
+      { regionInit: true }, { features });
+    label = '初始化 V9 区域结构';
   } else {
     throw new Error('未知的修改器操作');
   }

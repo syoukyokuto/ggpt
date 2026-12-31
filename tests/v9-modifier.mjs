@@ -174,7 +174,7 @@ regionBase[0xFC0] = 1;
 if (v9CurrentRegion(regionBase) !== 6) throw Error('V9 extra region decode failed');
 const regionPage = new Uint8Array(regionBase);
 for (let region = 0; region < 11; region++) {
-  setV9Region(regionPage, region);
+  setV9Region(regionPage, region, { features: v9.features, family: 'gen3' });
   if (v9CurrentRegion(regionPage) !== region) throw Error('V9 region round-trip failed: ' + region);
   if (regionPage[0x118] !== 0x72 || regionPage[0x119] !== 0x10 ||
       regionPage[0x11A] !== 0x60 || regionPage[0x11B] !== 0xEA) {

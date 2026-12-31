@@ -51,6 +51,7 @@ for (const id of [
   'btnModCareFill', 'modLevel', 'modField', 'modFieldHelp', 'modCells', 'modCellsHelp',
   'modAreaProgress', 'modAreaProgressHelp', 'modPlanetBox',
   'modRegionThumbs', 'modRegionHelp',
+  'modRegionInitBox', 'modRegionInitHelp', 'btnModRegionInit',
   'modPlanet', 'modPlanetAccess0', 'modPlanetAccess1', 'modPlanetAccess2',
   'modBook', 'modBookHelp', 'btnModBookAll', 'btnModBookLock',
   'btnModBookViewedAll', 'btnModBookUnviewedAll',
@@ -1375,6 +1376,35 @@ function updateModifierRegionSelection() {
   }
 }
 
+function renderModifierRegionInitialization(info, busy) {
+  const init = info?.features?.v9 ? info.regionInit : null;
+  dom.modRegionInitBox.hidden = !init;
+  dom.btnModRegionInit.hidden = !init?.canInitialize;
+  dom.btnModRegionInit.disabled = busy || !init?.canInitialize;
+  if (!init) {
+    dom.modRegionInitHelp.textContent = '';
+    return;
+  }
+  if (init.status === 'initialized') {
+    dom.modRegionInitHelp.textContent = '区域结构：已初始化。切换区域时会按游戏原生规则交换生态数据与独立进度；直接切换不会增加有效到访次数。';
+  } else if (init.status === 'pristine') {
+    dom.modRegionInitHelp.textContent = '区域结构：新存档尚未建立 V9 初始化标记。应用区域或进度修改时会自动建立标记，不会改动现有进度。';
+    dom.btnModRegionInit.textContent = '建立区域初始化标记';
+  } else if (init.status === 'needs-repair') {
+    dom.modRegionInitHelp.textContent = '区域结构：检测到独立进度已有数据，但初始化标记缺失。可安全补写标记，保留全部已有进度和当前区域。';
+    dom.btnModRegionInit.textContent = '安全补写区域初始化标记';
+  } else {
+    dom.modRegionInitHelp.textContent = `区域结构异常，已阻止写入：${(init.issues || []).join('；')}`;
+  }
+  if (init.dnaNormalizationPending) {
+    dom.modRegionInitHelp.textContent += ' 首次切换原生区域组时会按游戏原生规则整理旧区域 DNA 编号。';
+  }
+  if (init.bankValuesValid === false) {
+    const bounds = (init.issues || []).filter((text) => text.includes('超出') || text.includes('越界'));
+    if (bounds.length) dom.modRegionInitHelp.textContent += ` 区域进度中存在越界值：${bounds.join('；')}`;
+  }
+}
+
 async function renderModifierRegionThumbnails(info) {
   const seq = ++state.modifierRegionSeq;
   dom.modRegionThumbs.replaceChildren();
@@ -1515,8 +1545,14 @@ function modifierFieldHelp(info) {
     const fieldText = target && target.index !== info.field.value
       ? `${info.field.name} → ${target.name}`
       : `当前区域：${info.field.name}`;
-    return `${fieldText}。V9 直接在 11 个区域之间切换，不会替换当前角色、宠物状态或 field DNA/Cell；`
-      + '后五个新区域的到访次数与成熟度保存在下方各自的独立 bank。';
+    const init = info.regionInit;
+    if (init && !init.switchable) {
+      return `${fieldText}。区域初始化或生态结构异常，当前已禁止切换：${(init.issues || []).join('；')}`;
+    }
+    return `${fieldText}。V9 会按原生规则交换各区域生态数据与独立进度；角色、年龄、宠物状态和星座血统保留。`
+      + '修改器直接切换默认不计为一次到访，到访与成熟度只在原生到访或手动修改时改变。'
+      + (init?.needsRepair ? '当前区域初始化标记缺失，应用时会先安全补写并保留已有进度。' : '')
+      + (init?.dnaNormalizationPending ? '首次切换原生区域组时，游戏原生规则会整理旧区域 DNA 编号。' : '');
   }
   if (info.field.six) return '当前是六区域 ROM；当前 Tama 的三区域切换暂不支持，区域存档切换仍需设备菜单方案。';
   if (!info.field.supported) return '当前存档没有可切换的区域字段。';
@@ -1700,6 +1736,10 @@ function renderModifierAdvancedInfo(info, busy) {
     dom.modRegionThumbs.replaceChildren();
     dom.modRegionHelp.hidden = true;
     dom.modRegionHelp.textContent = '';
+    dom.modRegionInitBox.hidden = true;
+    dom.modRegionInitHelp.textContent = '';
+    dom.btnModRegionInit.hidden = true;
+    dom.btnModRegionInit.disabled = true;
     dom.modField.replaceChildren();
     dom.modField.disabled = true;
     dom.modFieldHelp.textContent = '当前版本没有可切换的区域字段。';
@@ -1760,6 +1800,7 @@ function renderModifierAdvancedInfo(info, busy) {
   }
 
   const v9 = !!info.features?.v9;
+  renderModifierRegionInitialization(info, busy);
   dom.modSignBox.hidden = !v9;
   dom.modSignFallback.hidden = v9;
   dom.modSign.disabled = busy || !v9;
@@ -1845,7 +1886,7 @@ function renderModifierAdvancedInfo(info, busy) {
   dom.modAreaProgressHelp.hidden = !v9;
   if (v9 && Array.isArray(info.regions)) {
     const writes = info.regions.filter((region) => region.writes);
-    dom.modAreaProgressHelp.textContent = 'V9 新区域 6–10 的独立 bank 位于 q+0xFC8–q+0xFFE；到访次数记录访问次数、不参与成长判定，生态成熟度用于成人形态 mirror 外观。前六个原版区域没有这套独立计数。';
+    dom.modAreaProgressHelp.textContent = 'V9 新区域 6–10 的独立进度位于 q+0xFC8–q+0xFFE；到访次数记录访问次数、不参与成长判定，生态成熟度用于成人的成熟生态分支。前六个原版区域没有这套独立进度。修改器直接切换默认不计为到访。';
     for (const region of info.regions) {
       const row = document.createElement('div');
       row.className = 'modifier-area-row';
@@ -1872,7 +1913,7 @@ function renderModifierAdvancedInfo(info, busy) {
           input.dataset.areaRegion = String(region.id);
           input.dataset.areaField = field;
           input.value = String(value ?? 0);
-          input.disabled = busy;
+          input.disabled = busy || !info.regionInit?.switchable;
           label.append(input);
           return label;
         };
@@ -2286,6 +2327,18 @@ async function requestModifierTimeSkip(seconds) {
   );
 }
 
+async function requestModifierRegionRepair() {
+  const init = state.modifierInfo?.regionInit;
+  if (!init?.canInitialize) {
+    showToast(init?.issues?.join('；') || '当前区域结构不需要或无法修复', 3600);
+    return;
+  }
+  const detail = init.status === 'needs-repair'
+    ? '检测到区域独立进度已有数据但 V9 初始化标记缺失。将只补写初始化标记 0xB7，保留当前区域、角色、宠物状态、区域 DNA、生态数据和全部独立进度。'
+    : '当前新存档尚未建立 V9 区域初始化标记。将只补写初始化标记 0xB7，不会改动任何已有进度。';
+  await applyModifierAction('repair-v9-regions', {}, detail);
+}
+
 function modifierIntegerFromInput(input, min, max, label) {
   const raw = String(input.value ?? '').trim();
   if (raw === '') throw new Error(`${label}不能为空`);
@@ -2400,6 +2453,14 @@ function readModifierAdvancedForm() {
       fieldChanged = true;
       changes.field = fieldValue;
       labels.push(`当前区域 ${info.field.name} → ${info.field.names[fieldValue]}`);
+      if (info.regionInit?.canInitialize) {
+        labels.push(info.regionInit.needsRepair
+          ? '自动补写 V9 区域初始化标记（保留已有进度）'
+          : '自动建立 V9 区域初始化标记');
+      }
+      if (info.regionInit?.dnaNormalizationPending) {
+        labels.push('首次切换原生区域组：按游戏原生规则整理旧区域 DNA 编号');
+      }
     }
   }
 
@@ -2434,6 +2495,11 @@ function readModifierAdvancedForm() {
     if (progress.length) {
       changes.areaProgress = progress;
       labels.push(`区域进度：${labelsProgress.join('；')}`);
+      if (!fieldChanged && info.regionInit?.canInitialize) {
+        labels.push(info.regionInit.needsRepair
+          ? '自动补写 V9 区域初始化标记（保留已有进度）'
+          : '自动建立 V9 区域初始化标记');
+      }
     }
   }
 
@@ -3512,6 +3578,7 @@ function bindAppEvents() {
   });
   dom.btnBackupCreate.addEventListener('click', () => { void createManualModifierBackup(); });
   dom.btnBackupExport.addEventListener('click', () => { void exportSlot(activeSlot()); });
+  dom.btnModRegionInit.addEventListener('click', () => { void requestModifierRegionRepair(); });
   dom.btnReplaceRom.addEventListener('click', () => {
     dom.settingsDialog.close();
     openImportDialog(false);
