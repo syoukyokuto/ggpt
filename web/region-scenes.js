@@ -135,22 +135,34 @@ export function openRegionScenes(flashImage) {
   const cells = new Map();
   const atlases = new Map();
   const backdrops = new Map();
-  const catalog = BASE_ROWS.map((row) => ({
-    id: row.id,
-    key: row.key,
-    name: row.name,
-    status: row.status,
-    provenance: row.provenance,
-    reason: row.reason || null,
-    table: row.table,
-    row: row.row,
-    baseComposite: row.baseComposite,
-    mapSprite: row.mapSprite,
-    selection: { ...row.selection },
-    preview: row.status === 'available'
-      ? { kind: 'terrain-preview', crop: [...PREVIEW_CROP], width: 128, height: 128 }
-      : null,
-  }));
+  const catalog = BASE_ROWS.map((row) => {
+    const customTerrain = row.provenance === 'custom-derived';
+    return {
+      id: row.id,
+      key: row.key,
+      name: row.name,
+      status: row.status,
+      provenance: row.provenance,
+      reason: row.reason || null,
+      table: row.table,
+      row: row.row,
+      baseComposite: row.baseComposite,
+      mapSprite: row.mapSprite,
+      selection: { ...row.selection },
+      preview: row.status === 'available'
+        ? { kind: 'terrain-preview', crop: [...PREVIEW_CROP], width: 128, height: 128 }
+        : null,
+      // V2-lineage atlas builders place the only 128x128 terrain artwork at
+      // PREVIEW_CROP and fill the remaining 512x512 tile-sheet frames with
+      // duplicated rows/columns and synthetic padding.  Those frames are not
+      // gameplay scenes; only native sheets should be presented as tile atlases.
+      fullMap: row.status === 'available'
+        ? (customTerrain
+          ? { kind: 'terrain-window', width: 128, height: 128, crop: [...PREVIEW_CROP] }
+          : { kind: 'tile-atlas', width: 512, height: 512 })
+        : null,
+    };
+  });
   const byId = new Map(catalog.map((entry) => [entry.id, entry]));
 
   function cellFor(entry) {

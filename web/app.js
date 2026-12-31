@@ -2968,23 +2968,37 @@ function getModifierScenes() {
 async function openModifierSceneAtlas(scene) {
   if (!scene || scene.status !== 'available' || !scene.preview) return;
   const seq = ++state.modifierSceneAtlasSeq;
-  dom.regionSceneTitle.textContent = `${scene.id}. ${scene.name} · 完整背景图集`;
+  const customTerrain = scene.fullMap?.kind === 'terrain-window';
+  dom.regionSceneTitle.textContent = customTerrain
+    ? `${scene.id}. ${scene.name} · 完整地形图`
+    : `${scene.id}. ${scene.name} · 完整背景图集`;
   dom.regionSceneCanvas.hidden = true;
   const context = dom.regionSceneCanvas.getContext('2d');
   context.clearRect(0, 0, dom.regionSceneCanvas.width, dom.regionSceneCanvas.height);
-  dom.regionSceneCaption.textContent = '正在从本机 ROM 解码 512×512 背景图集…';
+  dom.regionSceneCaption.textContent = customTerrain
+    ? '正在显示本机 ROM 中的 128×128 完整地形图…'
+    : '正在从本机 ROM 解码 512×512 背景图集…';
   if (!dom.regionSceneDialog.open) dom.regionSceneDialog.showModal();
   try {
-    const result = await requestWorkerArt({ type: 'art-region-atlas', regionId: scene.id }, 60000);
-    if (seq !== state.modifierSceneAtlasSeq) return;
-    if (!result?.atlas) throw new Error('该区域在当前 ROM 中没有可用背景图集');
-    paintArtView(dom.regionSceneCanvas, result.atlas);
+    let view;
+    if (customTerrain) {
+      view = scene.preview;
+    } else {
+      const result = await requestWorkerArt({ type: 'art-region-atlas', regionId: scene.id }, 60000);
+      if (seq !== state.modifierSceneAtlasSeq) return;
+      if (!result?.atlas) throw new Error('该区域在当前 ROM 中没有可用背景图集');
+      view = result.atlas;
+    }
+    paintArtView(dom.regionSceneCanvas, view);
     dom.regionSceneCanvas.hidden = false;
-    const provenance = scene.provenance === 'custom-derived'
-      ? '这是 V9 ROM 内的重制图集（V2 系列素材），不是独立官方美术。'
-      : '这是原版 ROM 的图集。';
-    dom.regionSceneCaption.textContent =
-      `512×512 背景图集 · ${scene.name}。${provenance}这里只显示地形层；宠物、天气、互动场景与 HUD 由游戏运行时叠加，因此这不是实机截图。所有像素只在本机内存中解码，不上传、不写入存档。`;
+    if (customTerrain) {
+      dom.regionSceneCaption.textContent =
+        `完整地形图（128×128）· ${scene.name}。这是 V9 ROM 内重制地图的实际地形画面；五张重制图的 512×512 瓦片表只把这 128×128 区域用于游戏场景，其余帧是打包时生成的重复/占位数据，不属于游戏画面，也不是资源损坏。`
+        + '这里只显示地形层；宠物、天气、互动场景与 HUD 由游戏运行时叠加，因此这不是实机截图。所有像素只在本机内存中解码，不上传、不写入存档。';
+    } else {
+      dom.regionSceneCaption.textContent =
+        `512×512 背景图集 · ${scene.name}。这是原版 ROM 的图集。这里只显示地形层；宠物、天气、互动场景与 HUD 由游戏运行时叠加，因此这不是实机截图。所有像素只在本机内存中解码，不上传、不写入存档。`;
+    }
   } catch (error) {
     if (seq !== state.modifierSceneAtlasSeq) return;
     dom.regionSceneCanvas.hidden = true;
@@ -3096,7 +3110,7 @@ async function renderModifierRegionThumbnails(info) {
       const full = document.createElement('button');
       full.type = 'button';
       full.className = 'secondary small modifier-scene-full-button';
-      full.textContent = '完整地图预览';
+      full.textContent = scene.fullMap?.kind === 'terrain-window' ? '完整地形图' : '完整地图预览';
       full.disabled = scene.status !== 'available' || !scene.preview;
       full.addEventListener('click', () => { void openModifierSceneAtlas(scene); });
       card.append(full);
@@ -3104,10 +3118,11 @@ async function renderModifierRegionThumbnails(info) {
     }
     updateModifierRegionSelection();
     dom.modRegionHelp.textContent =
-      '场景图读取自本机 ROM 的 512×512 背景图集；卡片上的 128×128 是地形层预览，不含宠物、天气、场景互动与 HUD，不是实机截图。'
+      '场景图读取自本机 ROM 的背景图集；卡片上的 128×128 是地形层预览，不含宠物、天气、场景互动与 HUD，不是实机截图。'
       + 'Tropical、Glacier、Forest 使用原版图集；Sakura 至 Future City 是 V9 ROM 内的重制图集，不是独立官方美术。'
+      + '五张重制图的实际地形画面都是 128×128，图集中其余帧是游戏不使用的填充数据；网页只展示实际地形画面，不会把填充帧当作地图。'
       + 'Land、Water、Sky 使用原版共享地图数据；读取前会校验共享数据组的边界，异常时不会显示不完整背景。'
-      + '点选场景可切换当前区域，应用前不会写入；长按场景图片可直接打开完整地图。完整地图只在本机内存解码，不上传也不保存。';
+      + '点选场景可切换当前区域，应用前不会写入；长按场景图片可打开地图预览。地图只在本机内存解码，不上传也不保存。';
   } catch (error) {
     if (seq !== state.modifierRegionSeq) return;
     dom.modRegionHelp.textContent = `当前 ROM 或本机浏览器无法解码区域背景图集（${error?.message || error}）；区域文字选择仍可正常使用。`;

@@ -29,6 +29,8 @@ for (const source of [
   '将金币从 1,210 改为 4,321。',
   '已撤销：金币',
   '将把当前存档恢复到“金币”之前的完整状态。',
+  '6. Sakura · 完整地形图',
+  '完整地形图（128×128）· Sakura。这是 V9 ROM 内重制地图的实际地形画面；五张重制图的 512×512 瓦片表只把这 128×128 区域用于游戏场景，其余帧是打包时生成的重复/占位数据，不属于游戏画面，也不是资源损坏。这里只显示地形层；宠物、天气、互动场景与 HUD 由游戏运行时叠加，因此这不是实机截图。所有像素只在本机内存中解码，不上传、不写入存档。',
 ]) {
   const translated = v91DynamicLabel(source, helpers);
   assert.ok(translated, `missing dynamic rule for ${source}`);
@@ -38,6 +40,7 @@ for (const source of [
 }
 assert.equal(v91Labels['V9.1 修复与增强报告'], 'V9.1 修正・強化レポート');
 assert.equal(v91Labels['恢复点'], '復元ポイント');
+assert.equal(v91Labels['完整地形图'], '完全な地形マップ');
 assert.equal(v91Labels['星座成长树 · V9'], '星座成長ツリー · V9');
 assert.match(v91Labels['Land、Water、Sky 使用原版共享地图数据；读取前会校验共享数据组的边界，异常时不会显示不完整背景。'], /共有マップデータ/);
 assert.ok(v91Labels['该区域在当前 ROM 中没有通过背景数据校验；仍可切换用于成长路线。']);

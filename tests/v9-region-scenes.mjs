@@ -58,6 +58,40 @@ for (const entry of scenes.catalog) {
       backdrop.crop.join(',') !== '0,173,128,128') {
     throw Error(`bad backdrop for region ${entry.id}`);
   }
+  if (entry.provenance === 'custom-derived') {
+    // The five V2-lineage maps are built from 128x128 art.  Their 512x512
+    // tile sheet is padding outside that window and must never be presented
+    // as a complete map.  The UI follows this fullMap descriptor.
+    if (!entry.fullMap || entry.fullMap.kind !== 'terrain-window' ||
+        entry.fullMap.width !== 128 || entry.fullMap.height !== 128 ||
+        entry.fullMap.crop.join(',') !== '0,173,128,128') {
+      throw Error(`custom map ${entry.id} must expose only its 128x128 terrain window`);
+    }
+    // Record the packing pattern so a later change cannot silently classify
+    // the padding frames as artwork again: rows 0..172 repeat source row 0,
+    // and tile columns 2..7 duplicate the left/right halves in columns 0..1.
+    const rowBytes = 512 * 4;
+    for (let y = 1; y < 173; y++) {
+      if (sha(atlas.rgba.subarray(y * rowBytes, (y + 1) * rowBytes)) !==
+          sha(atlas.rgba.subarray(0, rowBytes))) {
+        throw Error(`custom map ${entry.id} has non-padding rows before the terrain window`);
+      }
+    }
+    for (let tileX = 2; tileX < 8; tileX++) {
+      for (let y = 0; y < 512; y++) {
+        const source = (y * 512 + (tileX % 2) * 64) * 4;
+        const target = (y * 512 + tileX * 64) * 4;
+        for (let x = 0; x < 64 * 4; x++) {
+          if (atlas.rgba[target + x] !== atlas.rgba[source + x]) {
+            throw Error(`custom map ${entry.id} tile columns no longer follow the padding layout`);
+          }
+        }
+      }
+    }
+  } else if (!entry.fullMap || entry.fullMap.kind !== 'tile-atlas' ||
+      entry.fullMap.width !== 512 || entry.fullMap.height !== 512) {
+    throw Error(`native map ${entry.id} lost its tile-atlas descriptor`);
+  }
   // The crop must be the documented rectangle of the full atlas.
   for (let y = 0; y < 128; y++) {
     const source = ((173 + y) * 512) * 4;
